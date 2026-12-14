@@ -35,6 +35,17 @@ export function unauthorized() {
   )
 }
 
+// Which phone is asking. Each phone running the Android app is set to
+// "Caller 1" or "Caller 2" and sends it in the x-caller header. A phone with
+// the older app (no header) is treated as Caller 1. Returns null if unknown.
+export const CALLER_IDS = ["caller1", "caller2"]
+
+export function callerOf(req: NextRequest) {
+  const raw = (req.headers.get("x-caller") || "caller1").trim().toLowerCase()
+
+  return CALLER_IDS.includes(raw) ? raw : null
+}
+
 // "Once a day" means once per Pakistan calendar day. Pakistan time is UTC+5
 // all year round (no daylight saving), so the day boundary is simple to compute.
 const PKT_OFFSET_MS = 5 * 60 * 60 * 1000

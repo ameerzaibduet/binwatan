@@ -69,6 +69,7 @@ type QueueOrder = {
   call_attempts?: number | null
   last_call_at?: string | null
   next_call_at?: string | null
+  last_caller?: string | null
 }
 
 type CallingState = {
@@ -79,11 +80,22 @@ type CallingState = {
   retry_after_minutes: number
 }
 
+// One caller = one phone running the Android app (Caller 1, Caller 2)
+type Caller = {
+  id: string
+  name: string
+  running: boolean
+  paused_reason: string | null
+  sim_slot: number
+  last_seen: string | null
+}
+
 type CallAttempt = {
   id: string
   order_id: string
   phone: string
   attempt_number: number
+  caller?: string | null
   outcome: string
   started_at: string
   talk_seconds: number
@@ -194,6 +206,9 @@ function toDialNumber(phone: string) {
 }
 
 const POLL_MS = 4000
+
+// A phone counts as online if it asked for work in the last 30 seconds
+const ONLINE_WINDOW_MS = 30000
 
 const STATUS_STYLES: Record<CallStatus, { label: string; classes: string }> = {
   not_called: {
@@ -397,6 +412,7 @@ export default function CallingQueuePage() {
     attempts: string
   } | null>(null)
 
+  const [callers, setCallers] = useState<Caller[]>([])
   const [calledInfo, setCalledInfo] = useState<Record<string, CalledInfo>>({})
   const [calledFilter, setCalledFilter] = useState<CalledFilter>("all")
 
@@ -421,7 +437,7 @@ export default function CallingQueuePage() {
         startOfTodayPkt(Date.now())
       ).toISOString()
 
-      const [ordersRes, stateRes, attemptsRes] = await Promise.all([
+      const [ordersRes, stateRes, callersRes, attemptsRes] = await Promise.all([
         supabaseClient
           .from("orders")
           .select("*")
@@ -434,6 +450,8 @@ export default function CallingQueuePage() {
 
         supabaseClient.from("calling_state").select("*").eq("id", 1).single(),
 
+        supabaseClient.from("callers").select("*").order("id"),
+
         supabaseClient
           .from("call_attempts")
           .select("*")
@@ -444,6 +462,13 @@ export default function CallingQueuePage() {
 
       if (ordersRes.error) throw ordersRes.error
       if (stateRes.error) throw stateRes.error
+
+      if (callersRes.error) {
+        throw new Error(
+          "Could not load the callers. Run calling-migration-3.sql in Supabase."
+        )
+      }
+
       if (attemptsRes.error) throw attemptsRes.error
 
       const loadedOrders = ((ordersRes.data || []) as QueueOrder[]).map(
@@ -483,6 +508,7 @@ export default function CallingQueuePage() {
 
       setOrders(loadedOrders)
       setState(loadedState)
+      setCallers((callersRes.data || []) as Caller[])
       setAttempts(todayRows)
       setCalledInfo(info)
 
@@ -640,6 +666,61 @@ export default function CallingQueuePage() {
 
     return { total: latest.size, answered, noAnswer }
   }, [attempts])
+
+  // Per phone: how many customers each caller called today (each customer once)
+  const callerStats = useMemo(() => {
+    const seen = new Set<string>()
+    const stats: Record<
+      string,
+      { total: number; answered: number; noAnswer: number }
+    > = {}
+
+    // attempts are newest first
+    for (const attempt of attempts) {
+      const callerKey = attempt.caller || "caller1"
+      const key = `${callerKey}:${attempt.order_id}`
+
+      if (seen.has(key)) {
+        continue
+      }
+
+      seen.add(key)
+
+      const entry =
+        stats[callerKey] ||
+        (stats[callerKey] = { total: 0, answered: 0, noAnswer: 0 })
+
+      entry.total += 1
+
+      const group = outcomeGroup(attempt.outcome)
+
+      if (group === "answered") {
+        entry.answered += 1
+      } else if (group === "no_answer") {
+        entry.noAnswer += 1
+      }
+    }
+
+    return stats
+  }, [attempts])
+
+  const anyRunning = callers.some((caller) => caller.running)
+
+  const pausedCallers = callers.filter(
+    (caller) => !caller.running && caller.paused_reason === "answered"
+  )
+
+  function callerLabel(id?: string | null) {
+    if (!id) {
+      return ""
+    }
+
+    if (id === "laptop") {
+      return "Laptop"
+    }
+
+    return callers.find((caller) => caller.id === id)?.name || id
+  }
 
   const visibleCalled = useMemo(
     () =>
@@ -812,50 +893,106 @@ export default function CallingQueuePage() {
     })
   }
 
-  function startQueue() {
+  // False (with a message) when there is nobody to call right now.
+  function somethingToCall() {
     if (remainingToday.length === 0 && callingNow.length === 0) {
       showError(
         queued.length === 0
           ? "Add orders to the queue before starting."
           : "Everyone in the queue has already been called today. They will be called again tomorrow."
       )
+
+      return false
+    }
+
+    return true
+  }
+
+  // Each caller (phone) has its own Start / Stop.
+  function startCaller(caller: Caller) {
+    if (!somethingToCall()) {
       return
     }
 
-    runAction("start", async () => {
+    runAction(`start-${caller.id}`, async () => {
       const { error: startError } = await supabaseClient
-        .from("calling_state")
+        .from("callers")
         .update({
           running: true,
           paused_reason: null,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", 1)
+        .eq("id", caller.id)
 
       if (startError) {
         throw startError
       }
 
-      return "Queue started. The phone app will begin calling."
+      return `${caller.name} started. Its phone app will begin calling.`
     })
   }
 
-  function stopQueue() {
-    runAction("stop", async () => {
+  function stopCaller(caller: Caller) {
+    runAction(`stop-${caller.id}`, async () => {
       const { error: stopError } = await supabaseClient
-        .from("calling_state")
+        .from("callers")
         .update({
           running: false,
           paused_reason: "manual",
           updated_at: new Date().toISOString(),
         })
-        .eq("id", 1)
+        .eq("id", caller.id)
 
       if (stopError) {
         throw stopError
       }
 
-      return "Queue stopped. A call already in progress will finish."
+      return `${caller.name} stopped. A call already in progress will finish.`
+    })
+  }
+
+  // Start or stop both phones together.
+  function setAllCallers(run: boolean) {
+    if (run && !somethingToCall()) {
+      return
+    }
+
+    runAction("all-callers", async () => {
+      const { error: allError } = await supabaseClient
+        .from("callers")
+        .update({
+          running: run,
+          paused_reason: run ? null : "manual",
+          updated_at: new Date().toISOString(),
+        })
+        .in(
+          "id",
+          callers.map((caller) => caller.id)
+        )
+
+      if (allError) {
+        throw allError
+      }
+
+      return run
+        ? "Both callers started."
+        : "Both callers stopped. Calls already in progress will finish."
+    })
+  }
+
+  // Which SIM this phone dials from: 0 = SIM 1, 1 = SIM 2.
+  function changeCallerSim(caller: Caller, slot: number) {
+    runAction(`sim-${caller.id}`, async () => {
+      const { error: simError } = await supabaseClient
+        .from("callers")
+        .update({ sim_slot: slot, updated_at: new Date().toISOString() })
+        .eq("id", caller.id)
+
+      if (simError) {
+        throw simError
+      }
+
+      return `${caller.name} will call from SIM ${slot + 1}.`
     })
   }
 
@@ -1220,9 +1357,9 @@ export default function CallingQueuePage() {
       // browser storage not available
     }
 
-    // The phone app must not dial by itself while you are calling from the laptop.
-    if (next === "laptop" && state?.running) {
-      stopQueue()
+    // The phone apps must not dial by themselves while you are calling from the laptop.
+    if (next === "laptop" && callers.some((caller) => caller.running)) {
+      setAllCallers(false)
     }
   }
 
@@ -1238,6 +1375,7 @@ export default function CallingQueuePage() {
           call_attempts: attemptNumber,
           last_call_at: new Date().toISOString(),
           next_call_at: null,
+          last_caller: "laptop",
         })
         .eq("id", order.id)
 
@@ -1253,6 +1391,7 @@ export default function CallingQueuePage() {
           phone: order.phone,
           attempt_number: attemptNumber,
           sim_slot: -1,
+          caller: "laptop",
           notes: "Dialed from laptop",
         })
 
@@ -1355,10 +1494,6 @@ export default function CallingQueuePage() {
     })
   }
 
-  const running = !!state?.running
-  const pausedByAnswer = !running && state?.paused_reason === "answered"
-  const currentCall = callingNow[0]
-
   return (
     <div className="min-h-screen bg-[#f6f5f2] p-3 sm:p-5 lg:p-6">
       <div className="mx-auto max-w-[1400px]">
@@ -1411,9 +1546,9 @@ export default function CallingQueuePage() {
           </div>
         ) : !state ? (
           <div className="rounded-xl border border-red-200 bg-white p-6 text-sm text-red-700 shadow-sm">
-            Could not load the calling settings. Make sure you ran both SQL
-            migrations (calling-migration.sql and calling-migration-2.sql) in
-            Supabase.
+            Could not load the calling settings. Make sure you ran all three
+            SQL migrations (calling-migration.sql, calling-migration-2.sql and
+            calling-migration-3.sql) in Supabase.
           </div>
         ) : (
           <>
@@ -1452,76 +1587,177 @@ export default function CallingQueuePage() {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-gray-500">
+                  Ring {state.ring_timeout_seconds}s · one call per customer per
+                  day · up to {state.max_attempts} days · both phones share one
+                  queue
+                </span>
 
-                <div className="flex items-center gap-3">
-                  <span
-                    className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-bold ${
-                      running
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                        : pausedByAnswer
-                          ? "border-amber-200 bg-amber-50 text-amber-700"
-                          : "border-gray-200 bg-gray-100 text-gray-600"
-                    }`}
-                  >
-                    <span
-                      className={`h-2.5 w-2.5 rounded-full ${
-                        running
-                          ? "animate-pulse bg-emerald-500"
-                          : pausedByAnswer
-                            ? "bg-amber-500"
-                            : "bg-gray-400"
-                      }`}
-                    />
-                    {mode === "laptop"
-                      ? "Laptop mode"
-                      : running
-                        ? "Running"
-                        : pausedByAnswer
-                          ? "Stopped: customer answered"
-                          : "Stopped"}
-                  </span>
+                {mode === "phone" && (
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setAllCallers(true)}
+                      disabled={busy === "all-callers"}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      Start both
+                    </button>
 
-                  <span className="text-xs text-gray-500">
-                    Ring {state.ring_timeout_seconds}s · one call per customer
-                    per day · up to {state.max_attempts} days
-                  </span>
-                </div>
-
-                {mode === "laptop" ? (
-                  <p className="max-w-sm text-xs text-gray-500">
-                    Laptop mode: the phone app is not used. Click{" "}
-                    <span className="font-semibold">Call from laptop</span> for
-                    each customer below.
-                  </p>
-                ) : running ? (
-                  <button
-                    onClick={stopQueue}
-                    disabled={busy === "stop"}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-red-600 px-6 py-3 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
-                  >
-                    {busy === "stop" ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Square className="h-4 w-4" />
-                    )}
-                    Stop Calling
-                  </button>
-                ) : (
-                  <button
-                    onClick={startQueue}
-                    disabled={busy === "start"}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-6 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    {busy === "start" ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Play className="h-4 w-4" />
-                    )}
-                    Start Calling
-                  </button>
+                    <button
+                      onClick={() => setAllCallers(false)}
+                      disabled={busy === "all-callers"}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                    >
+                      <Square className="h-3.5 w-3.5" />
+                      Stop both
+                    </button>
+                  </div>
                 )}
               </div>
+
+              {mode === "laptop" ? (
+                <p className="max-w-xl rounded-lg bg-gray-50 p-3 text-xs text-gray-500">
+                  Laptop mode: the phone apps are not used. Click{" "}
+                  <span className="font-semibold">Call from laptop</span> for
+                  each customer below.
+                </p>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {callers.map((caller) => {
+                    const online =
+                      !!caller.last_seen &&
+                      now - new Date(caller.last_seen).getTime() <
+                        ONLINE_WINDOW_MS
+
+                    const pausedAnswered =
+                      !caller.running && caller.paused_reason === "answered"
+
+                    const stats = callerStats[caller.id] || {
+                      total: 0,
+                      answered: 0,
+                      noAnswer: 0,
+                    }
+
+                    const activeCall = callingNow.find(
+                      (order) => order.last_caller === caller.id
+                    )
+
+                    return (
+                      <div
+                        key={caller.id}
+                        className={`rounded-xl border-2 p-3 ${
+                          caller.running
+                            ? "border-emerald-200"
+                            : pausedAnswered
+                              ? "border-amber-200"
+                              : "border-gray-200"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-gray-900">
+                            {caller.name}
+                          </span>
+
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                              online ? "text-emerald-700" : "text-gray-400"
+                            }`}
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                online ? "bg-emerald-500" : "bg-gray-300"
+                              }`}
+                            />
+                            {online ? "Phone online" : "Phone offline"}
+                          </span>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-bold ${
+                              caller.running
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                : pausedAnswered
+                                  ? "border-amber-200 bg-amber-50 text-amber-700"
+                                  : "border-gray-200 bg-gray-100 text-gray-600"
+                            }`}
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                caller.running
+                                  ? "animate-pulse bg-emerald-500"
+                                  : pausedAnswered
+                                    ? "bg-amber-500"
+                                    : "bg-gray-400"
+                              }`}
+                            />
+                            {caller.running
+                              ? "Running"
+                              : pausedAnswered
+                                ? "Stopped: customer answered"
+                                : "Stopped"}
+                          </span>
+
+                          <select
+                            value={caller.sim_slot}
+                            onChange={(e) =>
+                              changeCallerSim(caller, Number(e.target.value))
+                            }
+                            title="Which SIM this phone calls from"
+                            className="h-7 rounded-lg border border-gray-200 bg-white px-2 text-xs font-semibold text-gray-700 outline-none"
+                          >
+                            <option value={0}>Calls from SIM 1</option>
+                            <option value={1}>Calls from SIM 2</option>
+                          </select>
+                        </div>
+
+                        <p className="mt-2 text-xs font-semibold text-gray-700">
+                          {activeCall
+                            ? `Calling ${activeCall.name}`
+                            : "Not on a call"}
+                        </p>
+
+                        <p className="mt-1 text-xs text-gray-500">
+                          Today: {stats.total} called · {stats.answered}{" "}
+                          answered · {stats.noAnswer} no answer
+                        </p>
+
+                        <div className="mt-3">
+                          {caller.running ? (
+                            <button
+                              onClick={() => stopCaller(caller)}
+                              disabled={busy === `stop-${caller.id}`}
+                              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                            >
+                              {busy === `stop-${caller.id}` ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Square className="h-4 w-4" />
+                              )}
+                              Stop {caller.name}
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => startCaller(caller)}
+                              disabled={busy === `start-${caller.id}`}
+                              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              {busy === `start-${caller.id}` ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Play className="h-4 w-4" />
+                              )}
+                              Start {caller.name}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
 
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
                 {[
@@ -1548,13 +1784,23 @@ export default function CallingQueuePage() {
             {/* CALLING NOW */}
 
             <div className="mb-5">
-              {currentCall ? (
-                <div className="overflow-hidden rounded-xl border-2 border-sky-300 bg-white shadow-sm">
+              {callingNow.length > 0 ? (
+                <div className="space-y-4">
+                  {callingNow.map((currentCall) => (
+                <div
+                  key={currentCall.id}
+                  className="overflow-hidden rounded-xl border-2 border-sky-300 bg-white shadow-sm"
+                >
                   <div className="flex items-center justify-between gap-2 bg-sky-50 px-4 py-2.5 text-sm font-bold text-sky-700">
-                    <span className="inline-flex items-center gap-2">
+                    <span className="inline-flex flex-wrap items-center gap-2">
                       <PhoneCall className="h-4 w-4 animate-pulse" />
                       Calling now · attempt{" "}
                       {Number(currentCall.call_attempts || 1)} of {maxAttempts}
+                      {currentCall.last_caller && (
+                        <span className="rounded-full border border-sky-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-sky-700">
+                          {callerLabel(currentCall.last_caller)}
+                        </span>
+                      )}
                       {isConfirmed(currentCall) && (
                         <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
                           Confirmed order
@@ -1673,6 +1919,8 @@ export default function CallingQueuePage() {
                     </div>
                   )}
                 </div>
+                  ))}
+                </div>
               ) : mode === "laptop" ? (
                 nextDue ? (
                   <div className="rounded-xl border-2 border-orange-300 bg-white p-4 shadow-sm sm:p-5">
@@ -1744,15 +1992,15 @@ export default function CallingQueuePage() {
                 )
               ) : (
                 <div className="rounded-xl border border-dashed border-gray-300 bg-white p-5 text-center text-sm text-gray-500">
-                  {running
+                  {anyRunning
                     ? remainingToday.length > 0
-                      ? "Waiting for the phone app to pick up the next customer..."
+                      ? "Waiting for a phone app to pick up the next customer..."
                       : queued.length > 0
                         ? "Everyone in the queue has been called today. The rest will be called tomorrow."
                         : "No one is due for a call right now."
-                    : pausedByAnswer
-                      ? "Queue stopped because a customer answered. Handle them below, then press Start Calling to continue."
-                      : "Queue is stopped. Add orders below and press Start Calling."}
+                    : pausedCallers.length > 0
+                      ? `${pausedCallers.map((caller) => caller.name).join(" and ")} stopped because a customer answered. Handle them below, then press Start on that caller to continue.`
+                      : "Both callers are stopped. Add orders below and press Start on a caller."}
                 </div>
               )}
             </div>
@@ -1773,6 +2021,12 @@ export default function CallingQueuePage() {
                       className="rounded-xl border-2 border-emerald-200 bg-white p-4 shadow-sm"
                     >
                       <p className="font-bold text-gray-900">{order.name}</p>
+
+                      {order.last_caller && (
+                        <p className="text-[11px] font-semibold text-emerald-700">
+                          Answered on {callerLabel(order.last_caller)}
+                        </p>
+                      )}
 
                       <a
                         href={`tel:${order.phone}`}
@@ -2207,6 +2461,9 @@ export default function CallingQueuePage() {
                             <p className="text-xs text-gray-500">
                               {attempt.phone}
                               {info?.city ? ` · ${info.city}` : ""}
+                              {attempt.caller
+                                ? ` · ${callerLabel(attempt.caller)}`
+                                : ""}
                             </p>
                           </div>
 

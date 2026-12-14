@@ -1,7 +1,8 @@
 // Save as: app/api/calling/result/route.ts
 //
 // POST /api/calling/result
-// The Android app reports how a call ended.
+// The Android app reports how a call ended. When a customer answers, only the
+// phone that made the call is stopped; the other phone keeps going.
 // Body: { attemptId, orderId, outcome, talkSeconds?, notes?, callbackAt? }
 // outcome: "answered" | "no_answer" | "rejected" | "failed" | "callback"
 
@@ -10,6 +11,7 @@ import {
   getAdminClient,
   isAuthorized,
   unauthorized,
+  callerOf,
   startOfTomorrowPkt,
 } from "../_lib"
 
@@ -39,6 +41,15 @@ export async function POST(req: NextRequest) {
 
     const now = new Date()
     const nowIso = now.toISOString()
+
+    // Which phone made this call (it was saved on the attempt when the call started)
+    const { data: attemptRow } = await db
+      .from("call_attempts")
+      .select("caller")
+      .eq("id", attemptId)
+      .maybeSingle()
+
+    const callerId = attemptRow?.caller || callerOf(req) || "caller1"
 
     // 1) Close out the attempt
     const { error: attemptError } = await db
@@ -97,19 +108,24 @@ export async function POST(req: NextRequest) {
       throw orderError
     }
 
-    // 3) Stop the queue when a customer answers
+    // 3) Stop only the phone that is now talking to the customer.
+    // The other phone keeps calling the rest of the queue.
     if (outcome === "answered") {
       const { error: pauseError } = await db
-        .from("calling_state")
+        .from("callers")
         .update({ running: false, paused_reason: "answered", updated_at: nowIso })
-        .eq("id", 1)
+        .eq("id", callerId)
 
       if (pauseError) {
         throw pauseError
       }
     }
 
-    return NextResponse.json({ status: "ok", queueStopped: outcome === "answered" })
+    return NextResponse.json({
+      status: "ok",
+      caller: callerId,
+      callerStopped: outcome === "answered",
+    })
   } catch (err: any) {
     console.error("calling/result error:", err)
 

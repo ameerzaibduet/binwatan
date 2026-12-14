@@ -1,9 +1,10 @@
 // Save as: app/api/calling/next/route.ts
 //
-// GET /api/calling/next
-// The Android app calls this to get the next customer to dial.
+// GET /api/calling/next      (header x-caller: caller1 | caller2)
+// The Android app calls this to get the next customer to dial. Both phones
+// share one queue: each customer is handed to only one phone.
 // Responses:
-//   { status: "stopped" }  queue is switched off in the admin panel
+//   { status: "stopped" }  this caller is switched off in the admin panel
 //   { status: "empty" }    nobody is due for a call right now
 //   { status: "retry" }    another request grabbed the order first, ask again
 //   { status: "call", ... } dial this customer
@@ -14,6 +15,7 @@ import {
   isAuthorized,
   unauthorized,
   toDialNumber,
+  callerOf,
   startOfTodayPkt,
   startOfTomorrowPkt,
 } from "../_lib"
@@ -28,9 +30,22 @@ export async function GET(req: NextRequest) {
     return unauthorized()
   }
 
+  const callerId = callerOf(req)
+
+  if (!callerId) {
+    return NextResponse.json(
+      { status: "error", message: "Unknown caller. Use caller1 or caller2." },
+      { status: 400 }
+    )
+  }
+
   try {
     const db = getAdminClient()
 
+    const now = new Date()
+    const nowIso = now.toISOString()
+
+    // Shared rules: ring time and how many days to keep trying
     const { data: state, error: stateError } = await db
       .from("calling_state")
       .select("*")
@@ -41,12 +56,24 @@ export async function GET(req: NextRequest) {
       throw stateError
     }
 
-    if (!state.running) {
+    // This phone's own switch and SIM slot
+    const { data: caller, error: callerError } = await db
+      .from("callers")
+      .select("*")
+      .eq("id", callerId)
+      .single()
+
+    if (callerError) {
+      throw callerError
+    }
+
+    // Heartbeat: lets the admin page show "Phone online"
+    await db.from("callers").update({ last_seen: nowIso }).eq("id", callerId)
+
+    if (!caller.running) {
       return NextResponse.json({ status: "stopped" })
     }
 
-    const now = new Date()
-    const nowIso = now.toISOString()
     const staleBefore = new Date(
       now.getTime() - STALE_CALL_MINUTES * 60000
     ).toISOString()
@@ -107,6 +134,7 @@ export async function GET(req: NextRequest) {
         call_attempts: attemptNumber,
         last_call_at: nowIso,
         next_call_at: null,
+        last_caller: callerId,
       })
       .eq("id", order.id)
       .eq("call_status", order.call_status)
@@ -126,7 +154,8 @@ export async function GET(req: NextRequest) {
         order_id: String(order.id),
         phone: order.phone,
         attempt_number: attemptNumber,
-        sim_slot: 0,
+        sim_slot: caller.sim_slot ?? 0,
+        caller: callerId,
       })
       .select("id")
       .single()
@@ -139,7 +168,7 @@ export async function GET(req: NextRequest) {
       status: "call",
       attemptId: attempt.id,
       attemptNumber,
-      simSlot: 0,
+      simSlot: caller.sim_slot ?? 0,
       ringTimeoutSeconds: state.ring_timeout_seconds,
       order: {
         id: order.id,
