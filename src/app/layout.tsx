@@ -90,9 +90,12 @@ export default function RootLayout({
               ttq.load('D4LFDTRC77U10O2JEKV0');
               ttq.instance('D4LFDTRC77U10O2JEKV0').page();
 
-              // ✅ New Pixel
+              // ✅ New Pixels
               ttq.load('DC820BBC77UE3V3AG330');
               ttq.instance('DC820BBC77UE3V3AG330').page();
+
+              ttq.load('DCKD7EJC77U9I29AVIJ0');
+              ttq.instance('DCKD7EJC77U9I29AVIJ0').page();
             }(window, document, 'ttq');
           `}
         </Script>
