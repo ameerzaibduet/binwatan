@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
 
 const TIKTOK_ENDPOINT = "https://business-api.tiktok.com/open_api/v1.3/event/track/"
-const TIKTOK_PIXEL_IDS = ["DCKD7EJC77U9I29AVIJ0", "DCKFEH3C77UDIBEMS9N0"]
+const TIKTOK_PIXEL_IDS = ["DCKD7EJC77U9I29AVIJ0", "DCKI12JC77UDIBEMSBQG"]
 const ALLOWED_EVENTS = new Set([
   "ViewContent",
   "AddToWishlist",
