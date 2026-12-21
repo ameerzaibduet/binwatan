@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
 
 const TIKTOK_ENDPOINT = "https://business-api.tiktok.com/open_api/v1.3/event/track/"
+const TIKTOK_PIXEL_IDS = ["DCKD7EJC77U9I29AVIJ0", "DCKFEH3C77UDIBEMS9N0"]
 const ALLOWED_EVENTS = new Set([
   "ViewContent",
   "AddToWishlist",
@@ -79,32 +80,31 @@ export async function POST(request: NextRequest) {
     ? incomingPage.url.slice(0, 2048)
     : undefined
 
-  const upstream = await fetch(TIKTOK_ENDPOINT, {
-    method: "POST",
-    headers: { "Access-Token": token, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      event_source: "web",
-      event_source_id: "DCKD7EJC77U9I29AVIJ0",
-      data: [{
-        event: body.event,
-        event_id: eventId,
-        event_time: typeof body.event_time === "number" ? body.event_time : Math.floor(Date.now() / 1000),
-        user,
-        page: { url: pageUrl },
-        properties: props,
-      }],
-    }),
-    cache: "no-store",
-  })
+  const results = await Promise.all(TIKTOK_PIXEL_IDS.map(async (pixelId) => {
+    const upstream = await fetch(TIKTOK_ENDPOINT, {
+      method: "POST",
+      headers: { "Access-Token": token, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        event_source: "web",
+        event_source_id: pixelId,
+        data: [{
+          event: body.event,
+          event_id: eventId,
+          event_time: typeof body.event_time === "number" ? body.event_time : Math.floor(Date.now() / 1000),
+          user,
+          page: { url: pageUrl },
+          properties: props,
+        }],
+      }),
+      cache: "no-store",
+    })
+    if (!upstream.ok) return false
+    const result = await upstream.json()
+    return result?.code === 0
+  }))
 
-  if (!upstream.ok) {
-    console.error("TikTok Events API returned HTTP", upstream.status)
-    return NextResponse.json({ error: "TikTok event delivery failed" }, { status: 502 })
-  }
-
-  const result = await upstream.json()
-  if (result?.code !== 0) {
-    console.error("TikTok Events API rejected an event", result?.code)
+  if (results.some((ok) => !ok)) {
+    console.error("TikTok Events API delivery failed for one or more pixels")
     return NextResponse.json({ error: "TikTok rejected the event" }, { status: 502 })
   }
   return NextResponse.json({ ok: true })

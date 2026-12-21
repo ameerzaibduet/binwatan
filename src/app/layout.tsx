@@ -96,6 +96,9 @@ export default function RootLayout({
 
               ttq.load('DCKD7EJC77U9I29AVIJ0');
               ttq.instance('DCKD7EJC77U9I29AVIJ0').page();
+
+              ttq.load('DCKFEH3C77UDIBEMS9N0');
+              ttq.instance('DCKFEH3C77UDIBEMS9N0').page();
             }(window, document, 'ttq');
           `}
         </Script>
