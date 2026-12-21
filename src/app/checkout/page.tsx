@@ -295,8 +295,9 @@ export default function CheckoutPage() {
       })
 
       trackTikTokEvent(
-        "Purchase",
-        buildTikTokCartParams(cart)
+        "PlaceAnOrder",
+        buildTikTokCartParams(cart),
+        { phone: number }
       )
 
       // ============================================

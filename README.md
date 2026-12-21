@@ -2,6 +2,15 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
+## TikTok Events API
+
+Add TikTok's generated Events API access token to the server environment as
+`TIKTOK_EVENTS_ACCESS_TOKEN` (for local development, use `.env.local`; add the
+same variable in the production host's environment settings). Keep it server
+side and do not prefix it with `NEXT_PUBLIC_`. The integration sends web events
+for product views, searches, cart additions, checkout starts, and order
+submissions to pixel `DCKD7EJC77U9I29AVIJ0`.
+
 First, run the development server:
 
 ```bash

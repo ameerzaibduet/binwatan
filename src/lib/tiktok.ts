@@ -83,9 +83,32 @@ export const buildTikTokCartParams = (cart: ProductLike[]) => {
 
 export const trackTikTokEvent = (
   eventName: string,
-  params: Record<string, unknown> = {}
+  params: Record<string, unknown> = {},
+  customer: { email?: string; phone?: string } = {}
 ) => {
-  getTtq()?.track?.(eventName, params)
+  const eventId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const eventParams = { ...params, event_id: eventId }
+  getTtq()?.track?.(eventName, eventParams)
+
+  if (typeof window === "undefined") return
+  const cookieValue = (name: string) => {
+    const prefix = `${name}=`
+    const cookie = document.cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith(prefix))
+    return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : undefined
+  }
+  void fetch("/api/tiktok/events", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    keepalive: true,
+    body: JSON.stringify({
+      event: eventName,
+      event_id: eventId,
+      event_time: Math.floor(Date.now() / 1000),
+      properties: params,
+      page: { url: window.location.href },
+      user: { ...customer, ttclid: new URLSearchParams(window.location.search).get("ttclid"), ttp: cookieValue("_ttp") },
+    }),
+  }).catch(() => undefined)
 }
 
 export const identifyTikTokCustomer = async ({
