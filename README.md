@@ -11,6 +11,22 @@ side and do not prefix it with `NEXT_PUBLIC_`. The integration sends web events
 for product views, searches, cart additions, checkout starts, and order
 submissions to pixel `DCKD7EJC77U9I29AVIJ0`.
 
+## PostEx tracking webhook
+
+Set a server-only `POSTEX_WEBHOOK_SECRET` in `.env.local` and in the production
+host environment. Configure PostEx to send tracking updates as JSON `POST`
+requests to `/api/postex/webhook`, with the secret in the
+`X-PostEx-Webhook-Secret` header. The endpoint accepts tracking updates that
+include `trackingNumber` and `transactionStatus` (including nested
+`trackingResponse` objects) and updates matching website and manual orders.
+
+The admin **Tracking** page shows all tracked parcels and a separate Late
+delivery view. A parcel is flagged after seven days from pickup (or order
+creation when a pickup date is unavailable) if it has a picked up/in transit
+status and has not reached a delivered, returned, canceled, or out for return
+status. The page reads the existing `orders` and `manual_orders` tables; no
+database migration is needed.
+
 First, run the development server:
 
 ```bash

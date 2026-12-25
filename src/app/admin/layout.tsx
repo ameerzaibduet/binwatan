@@ -11,6 +11,7 @@ import {
   FaChartBar,
   FaSignOutAlt,
   FaPhoneAlt,
+  FaTruck,
 } from "react-icons/fa"
 import { Button } from "@/components/ui/button"
 import CourierProviderSelector from "@/components/admin/CourierProviderSelector"
@@ -18,6 +19,7 @@ import CourierProviderSelector from "@/components/admin/CourierProviderSelector"
 const menuItems = [
   { name: "Dashboard", href: "/admin", icon: <FaTachometerAlt /> },
   { name: "Orders", href: "/admin/orders", icon: <FaBoxOpen /> },
+  { name: "Tracking", href: "/admin/tracking", icon: <FaTruck /> },
   { name: "Manual Dashboard", href: "/admin/stock", icon: <FaChartBar /> },
   { name: "Create Order", href: "/admin/create", icon: <FaPlus /> },
 
