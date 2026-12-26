@@ -48,16 +48,42 @@ export default function TrackingPage() {
     try {
       const [web, manual] = await Promise.all([
         supabaseClient.from("orders").select("id,name,phone,city,tracking_number,transaction_status,pickup_date,delivery_date,created_at,last_synced_at").not("tracking_number", "is", null).order("created_at", { ascending: false }),
-        supabaseClient.from("manual_orders").select("id,name,phone,city,tracking_number,transaction_status,pickup_date,delivery_date,created_at,last_synced_at").not("tracking_number", "is", null).order("created_at", { ascending: false }),
+        supabaseClient.from("manual_orders").select("id,customer_name,customer_phone,city_name,tracking_number,transaction_status,pickup_date,delivery_date,created_at,last_synced_at").not("tracking_number", "is", null).order("created_at", { ascending: false }),
       ])
       if (web.error) throw web.error
       if (manual.error) throw manual.error
       setOrders([
         ...((web.data || []) as Omit<TrackedOrder, "source">[]).map((order) => ({ ...order, source: "Website" as const })),
-        ...((manual.data || []) as Omit<TrackedOrder, "source">[]).map((order) => ({ ...order, source: "Manual" as const })),
+        ...((manual.data || []) as Array<{
+          id: string
+          customer_name: string | null
+          customer_phone: string | null
+          city_name: string | null
+          tracking_number: string
+          transaction_status: string | null
+          pickup_date: string | null
+          delivery_date: string | null
+          created_at: string
+          last_synced_at: string | null
+        }>).map((order) => ({
+          id: order.id,
+          source: "Manual" as const,
+          name: order.customer_name,
+          phone: order.customer_phone,
+          city: order.city_name,
+          tracking_number: order.tracking_number,
+          transaction_status: order.transaction_status,
+          pickup_date: order.pickup_date,
+          delivery_date: order.delivery_date,
+          created_at: order.created_at,
+          last_synced_at: order.last_synced_at,
+        })),
       ])
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load tracking records")
+      const message = cause && typeof cause === "object" && "message" in cause
+        ? String((cause as { message: unknown }).message)
+        : "Could not load tracking records"
+      setError(message)
     } finally {
       setLoading(false)
       setRefreshing(false)
