@@ -12,6 +12,7 @@ import {
   FaSignOutAlt,
   FaPhoneAlt,
   FaTruck,
+  FaFileUpload,
 } from "react-icons/fa"
 import { Button } from "@/components/ui/button"
 import CourierProviderSelector from "@/components/admin/CourierProviderSelector"
@@ -22,6 +23,7 @@ const menuItems = [
   { name: "Tracking", href: "/admin/tracking", icon: <FaTruck /> },
   { name: "Manual Dashboard", href: "/admin/stock", icon: <FaChartBar /> },
   { name: "Create Order", href: "/admin/create", icon: <FaPlus /> },
+  { name: "Bulk Booking", href: "/admin/bulk-booking", icon: <FaFileUpload /> },
 
   { name: "Finance", href: "/admin/finance", icon: <FaDollarSign /> },
   { name: "Calling", href: "/admin/calling", icon: <FaPhoneAlt /> },

@@ -41,6 +41,8 @@ export default function TrackingPage() {
   const [query, setQuery] = useState("")
   const [view, setView] = useState<"all" | "late">("late")
   const [error, setError] = useState("")
+  const [importing, setImporting] = useState(false)
+  const [importMessage, setImportMessage] = useState("")
 
   const load = useCallback(async (quiet = false) => {
     quiet ? setRefreshing(true) : setLoading(true)
@@ -92,6 +94,86 @@ export default function TrackingPage() {
 
   useEffect(() => { void load() }, [load])
 
+  function parseCsv(text: string) {
+    const rows: string[][] = []
+    let row: string[] = []
+    let cell = ""
+    let quoted = false
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i]
+      if (char === '"' && quoted && text[i + 1] === '"') { cell += '"'; i++ }
+      else if (char === '"') quoted = !quoted
+      else if (char === "," && !quoted) { row.push(cell.trim()); cell = "" }
+      else if ((char === "\n" || char === "\r") && !quoted) {
+        if (char === "\r" && text[i + 1] === "\n") i++
+        row.push(cell.trim()); cell = ""
+        if (row.some(Boolean)) rows.push(row)
+        row = []
+      } else cell += char
+    }
+    row.push(cell.trim())
+    if (row.some(Boolean)) rows.push(row)
+    if (rows.length < 2) throw new Error("CSV must have a header and at least one order row.")
+    const headers = rows[0].map((header) => header.replace(/^\uFEFF/, "").toLowerCase().replace(/[\s-]+/g, "_").trim())
+    const aliases: Record<string, string[]> = {
+      tracking_number: ["tracking_number", "tracking", "tracking_no", "trackingnumber"],
+      customer_name: ["customer_name", "name", "customer"],
+      customer_phone: ["customer_phone", "phone", "mobile"],
+      city_name: ["city_name", "city"],
+      delivery_address: ["delivery_address", "address"],
+      reference_id: ["reference_id", "reference", "order_ref"],
+      transaction_status: ["transaction_status", "status", "postex_status"],
+      pickup_date: ["pickup_date", "picked_up_date"],
+      delivery_date: ["delivery_date", "delivered_date"],
+      invoice_payment: ["invoice_payment", "amount", "cod_amount"],
+    }
+    const indexes = Object.fromEntries(Object.entries(aliases).map(([key, names]) => [key, headers.findIndex((header) => names.includes(header))]))
+    if (indexes.tracking_number < 0) throw new Error("CSV needs a tracking_number column.")
+    return rows.slice(1).map((values) => {
+      const result: Record<string, string | number | null> = {}
+      for (const [key, index] of Object.entries(indexes)) {
+        if (index < 0) continue
+        const value = values[index] || ""
+        result[key] = key === "invoice_payment" ? Number(value || 0) : value || null
+      }
+      return result
+    }).filter((item) => item.tracking_number)
+  }
+
+  async function importCsv(file?: File) {
+    if (!file) return
+    setImporting(true)
+    setImportMessage("")
+    setError("")
+    try {
+      const rows = parseCsv(await file.text())
+      const response = await fetch("/api/admin/import-tracking", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rows }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || "Import failed")
+      const duplicateCount = result.duplicates?.length || 0
+      setImportMessage(`Imported ${result.imported} parcel(s). Skipped ${duplicateCount} already in the system${result.duplicateRowsInFile ? ` and ${result.duplicateRowsInFile} duplicate row(s) in the file` : ""}.`)
+      await load(true)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not import CSV")
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  function downloadTemplate() {
+    const csv = "tracking_number,customer_name,customer_phone,city_name,delivery_address,reference_id,transaction_status,pickup_date,delivery_date,invoice_payment\n"
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }))
+    const link = document.createElement("a")
+    link.href = url
+    link.download = "whatsapp-postex-tracking-template.csv"
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
   const lateOrders = useMemo(() => orders.filter(isLate), [orders])
   const visibleOrders = (view === "late" ? lateOrders : orders).filter((order) => {
     const needle = query.trim().toLowerCase()
@@ -110,6 +192,23 @@ export default function TrackingPage() {
           <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} /> Refresh
         </button>
       </div>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="font-bold text-slate-900">Import WhatsApp orders</h2>
+            <p className="mt-1 text-sm text-slate-500">Upload existing PostEx parcels from CSV. This saves them for tracking and does not book new shipments.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={downloadTemplate} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Download CSV template</button>
+            <label className={`cursor-pointer rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700 ${importing ? "pointer-events-none opacity-60" : ""}`}>
+              {importing ? "Importing…" : "Import CSV"}
+              <input type="file" accept=".csv,text/csv" className="hidden" disabled={importing} onChange={(event) => { void importCsv(event.target.files?.[0]); event.currentTarget.value = "" }} />
+            </label>
+          </div>
+        </div>
+        {importMessage && <p className="mt-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{importMessage}</p>}
+      </section>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <button onClick={() => setView("late")} className={`rounded-2xl border p-5 text-left shadow-sm ${view === "late" ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}>
