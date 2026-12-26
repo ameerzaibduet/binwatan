@@ -45,7 +45,8 @@ export default function TrackingPage() {
   const [importMessage, setImportMessage] = useState("")
 
   const load = useCallback(async (quiet = false) => {
-    quiet ? setRefreshing(true) : setLoading(true)
+    if (quiet) setRefreshing(true)
+    else setLoading(true)
     setError("")
     try {
       const [web, manual] = await Promise.all([

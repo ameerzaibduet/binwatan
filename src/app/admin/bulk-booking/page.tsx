@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { AlertCircle, Check, CircleHelp, Download, FileUp, LoaderCircle, RefreshCw, SearchCheck, Truck } from "lucide-react"
+import { CircleHelp, Download, FileUp, LoaderCircle, RefreshCw, SearchCheck, Truck } from "lucide-react"
 
 type BookingRow = {
   line: number
@@ -92,7 +92,7 @@ export default function BulkBookingPage() {
       const missing = required.filter((key) => index[key] < 0)
       if (missing.length) throw new Error(`Missing required column(s): ${missing.join(", ")}`)
 
-      const parsed: BookingRow[] = raw.slice(1).map((values, offset) => {
+      const parsed: BookingRow[] = raw.slice(1).map((values, offset): BookingRow => {
         const val = (key: string) => index[key] >= 0 ? values[index[key]] || "" : ""
         const orderRefNumber = val("orderRefNumber")
         const invoicePayment = Number(val("invoicePayment"))

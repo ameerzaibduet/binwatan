@@ -35,9 +35,6 @@ export async function POST(req: Request) {
       }, { status: 409 })
     }
 
-    // ✅ Order Detail (REQUIRED)
-    const orderDetail = `Manual Order | Items: ${body.items} | Weight: ${body.weight}kg`
-
     // 📦 PostEx Payload
     const payload = {
       orderRefNumber: referenceId,
