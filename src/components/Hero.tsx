@@ -12,7 +12,7 @@ export default function Hero() {
         <source media="(min-width: 1000px)" srcSet="/hero-desktop.webp" width={1920} height={960} />
         <img
           src="/hero-mobile.webp"
-          alt="Bin Watan motorcycle seat covers in several colours, with men's rain suits in maroon and navy"
+          alt="Motorcycles with beige and black Bin Watan seat covers, and men's rain suits in maroon and navy, in the rain"
           width={1080}
           height={1000}
           fetchPriority="high"
