@@ -7,6 +7,7 @@ import { AnimatePresence, motion } from "framer-motion"
 import { ArrowRight, PackageCheck, ShieldCheck, Truck } from "lucide-react"
 import ProductCard from "@/components/ProductCard"
 import { Products } from "@/lib/products"
+import { useHiddenProducts } from "@/lib/use-hidden-products"
 
 const categoryDetails: Record<string, { label: string; description: string }> = {
   parachute: {
@@ -32,11 +33,12 @@ const categoryDetails: Record<string, { label: string; description: string }> = 
 }
 
 export default function CategoryPage() {
+  const hiddenIds = useHiddenProducts()
   const params = useParams()
   const rawParam = Array.isArray(params.name) ? params.name[0] : params.name
   const requestedCategory = decodeURIComponent(rawParam || "")
   const filteredProducts = Products.filter(
-    (product) => product.category.toLowerCase() === requestedCategory.toLowerCase()
+    (product) => product.category.toLowerCase() === requestedCategory.toLowerCase() && !hiddenIds.includes(product.id)
   )
   const categoryName = filteredProducts[0]?.category || requestedCategory
   const details = categoryDetails[categoryName.toLowerCase()] || {

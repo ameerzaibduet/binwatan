@@ -6,12 +6,15 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Pencil, Trash2 } from "lucide-react"
 import LoadingSpinner from "@/components/ui/LoadingSpinner"
+import { Products as CatalogProducts } from "@/lib/products"
 
 export default function AdminPage() {
   const router = useRouter()
   const [authorized, setAuthorized] = useState(false)
   const [loading, setLoading] = useState(true)
   const [products, setProducts] = useState<any[]>([])
+  const [hiddenIds, setHiddenIds] = useState<string[]>([])
+  const [visibilityError, setVisibilityError] = useState("")
   const [form, setForm] = useState({
     name: "",
     price: "",
@@ -26,7 +29,11 @@ export default function AdminPage() {
     if (isAdmin === "true") {
       setAuthorized(true)
       const saved = JSON.parse(localStorage.getItem("products") || "[]")
-      setProducts(saved)
+      setProducts([...CatalogProducts, ...saved.filter((p: any) => !CatalogProducts.some((c) => c.id === p.id))])
+      fetch("/api/products/visibility").then((res) => res.json()).then((data) => {
+        setHiddenIds(data.hiddenIds || [])
+        if (data.setupRequired) setVisibilityError("Run supabase/product_visibility.sql in Supabase to enable shared visibility controls.")
+      }).catch(() => setVisibilityError("Could not load product visibility."))
     } else {
       router.push("/admin/login")
     }
@@ -89,6 +96,22 @@ export default function AdminPage() {
     }
   }
 
+  const toggleVisibility = async (productId: string) => {
+    const isVisible = hiddenIds.includes(productId)
+    const response = await fetch("/api/products/visibility", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "x-admin-password": localStorage.getItem("adminPassword") || "" },
+      body: JSON.stringify({ productId, isVisible }),
+    })
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}))
+      setVisibilityError(data.error || "Could not update visibility.")
+      return
+    }
+    setVisibilityError("")
+    setHiddenIds((current) => isVisible ? current.filter((id) => id !== productId) : [...current, productId])
+  }
+
   const handleEdit = (product: any) => {
     setForm({
       name: product.name,
@@ -113,6 +136,7 @@ export default function AdminPage() {
           variant="destructive"
           onClick={() => {
             localStorage.removeItem("isAdmin")
+            localStorage.removeItem("adminPassword")
             router.push("/admin/login")
           }}
         >
@@ -151,6 +175,7 @@ export default function AdminPage() {
       {products.length > 0 && (
         <div className="mt-10">
           <h2 className="text-xl font-semibold mb-4">Product List</h2>
+          {visibilityError && <p className="mb-3 rounded bg-amber-50 p-3 text-sm text-amber-800">{visibilityError}</p>}
           <table className="w-full table-auto border text-sm">
             <thead className="bg-gray-100">
               <tr>
@@ -158,6 +183,7 @@ export default function AdminPage() {
                 <th className="border px-2 py-1">Price</th>
                 <th className="border px-2 py-1">Category</th>
                 <th className="border px-2 py-1">Image</th>
+                <th className="border px-2 py-1">Storefront</th>
                 <th className="border px-2 py-1">Actions</th>
               </tr>
             </thead>
@@ -173,6 +199,11 @@ export default function AdminPage() {
                       alt={p.name}
                       className="w-12 h-12 object-cover rounded"
                     />
+                  </td>
+                  <td className="border px-2 py-1 text-center">
+                    <button type="button" onClick={() => toggleVisibility(p.id)} className={`rounded px-3 py-1 text-xs font-semibold ${hiddenIds.includes(p.id) ? "bg-slate-200 text-slate-700" : "bg-green-100 text-green-800"}`}>
+                      {hiddenIds.includes(p.id) ? "Hidden · Show" : "Visible · Hide"}
+                    </button>
                   </td>
                   <td className="border px-2 py-1">
                     <div className="flex items-center gap-2 justify-center">

@@ -7,13 +7,16 @@ import { Products } from "@/lib/products"
 import Image from "next/image"
 import { Minus } from "lucide-react"
 import Link from "next/link"
+import { useHiddenProducts } from "@/lib/use-hidden-products"
 
 export default function HomePage() {
+  const hiddenIds = useHiddenProducts()
+  const visibleProducts = Products.filter((p) => !hiddenIds.includes(p.id))
   const categoryOrder = ["Parachute", "Rexine", "Car Top Cover", "Rain Suites", "Japani Rexine", "Comando Covers",  "Shawls"]
   const productGroups = categoryOrder
     .map((category) => ({
       category,
-      products: Products.filter((p) => p.category === category),
+      products: visibleProducts.filter((p) => p.category === category),
     }))
     .filter((group) => group.products.length > 0)
 
@@ -115,7 +118,7 @@ export default function HomePage() {
               <Minus className="text-orange-400 w-5" />
             </div>
             <p className="text-sm text-slate-500">
-              {Products.length} Products Across Collections
+              {visibleProducts.length} Products Across Collections
             </p>
           </div>
 

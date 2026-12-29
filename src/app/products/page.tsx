@@ -4,6 +4,7 @@ import ProductCard from "@/components/ProductCard"
 import { Products } from "@/lib/products"
 import { motion, Variants } from "framer-motion"
 import { Minus, ShieldCheck, Sparkles, Truck } from "lucide-react"
+import { useHiddenProducts } from "@/lib/use-hidden-products"
 
 const containerVariants: Variants = {
   hidden: { opacity: 0 },
@@ -22,9 +23,10 @@ const cardVariants: Variants = {
   },
 }
 
-const categories = Array.from(new Set(Products.map((product) => product.category)))
-
 export default function ProductsPage() {
+  const hiddenIds = useHiddenProducts()
+  const visibleProducts = Products.filter((product) => !hiddenIds.includes(product.id))
+  const visibleCategories = Array.from(new Set(visibleProducts.map((product) => product.category)))
   return (
     <main className="min-h-screen bg-[#fbfbfa] text-slate-950">
       <section className="border-b border-slate-200/80 bg-white">
@@ -49,7 +51,7 @@ export default function ProductsPage() {
             {[
               { icon: Truck, label: "Free delivery" },
               { icon: ShieldCheck, label: "Waterproof build" },
-              { icon: Sparkles, label: `${categories.length} collections` },
+              { icon: Sparkles, label: `${visibleCategories.length} collections` },
             ].map((item) => (
               <div
                 key={item.label}
@@ -67,14 +69,14 @@ export default function ProductsPage() {
         <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-sm font-semibold uppercase tracking-[0.2em] text-slate-500">
-              {Products.length} products
+              {visibleProducts.length} products
             </p>
             <h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">
               Available now
             </h2>
           </div>
           <div className="flex flex-wrap gap-2">
-            {categories.map((category) => (
+            {visibleCategories.map((category) => (
               <span
                 key={category}
                 className="rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700"
@@ -91,7 +93,7 @@ export default function ProductsPage() {
           initial="hidden"
           animate="visible"
         >
-          {Products.map((product) => (
+          {visibleProducts.map((product) => (
             <motion.div key={product.id} variants={cardVariants}>
               <ProductCard product={product} />
             </motion.div>

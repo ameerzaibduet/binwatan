@@ -20,6 +20,7 @@ export default function AdminLoginPage() {
   const handleLogin = () => {
     if (password === "admin123") {
       localStorage.setItem("isAdmin", "true")
+      localStorage.setItem("adminPassword", password)
       router.push("/admin")
     } else {
       setError("Incorrect password")

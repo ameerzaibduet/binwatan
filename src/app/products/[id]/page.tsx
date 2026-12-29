@@ -18,6 +18,7 @@ import { buildTikTokProductParams, trackTikTokEvent } from "@/lib/tiktok"
 import clsx from "clsx"
 import { motion, AnimatePresence } from "framer-motion"
 import { ArrowLeft, Check, Minus, ShoppingBag } from "lucide-react"
+import { useHiddenProducts } from "@/lib/use-hidden-products"
 
 type Props = {
   params: Promise<{ id: string }>
@@ -41,6 +42,7 @@ function getCompactBenefits(description: string) {
 
 export default function ProductDetailPage({ params }: Props) {
   const { id } = use(params)
+  const hiddenIds = useHiddenProducts()
   const product = Products.find((p) => p.id === id)
   const router = useRouter()
   const { addToCart } = useCart()
@@ -67,7 +69,7 @@ export default function ProductDetailPage({ params }: Props) {
     }
   }, [product])
 
-  if (!product) return notFound()
+  if (!product || hiddenIds.includes(id)) return notFound()
 
   const activeCoverColor =
     product.colors.find((c) => c.name === selectedCoverColor) ||
