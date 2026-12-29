@@ -2,9 +2,9 @@ import { NextResponse } from "next/server"
 import axios from "axios"
 import { chunkArray } from "@/lib/courier/chunk"
 import { getSyncCutoffIso, shouldSyncOrder } from "@/lib/courier/sync-filters"
+import { getWebsitePostExAccount } from "@/lib/courier/postex-account"
+import { POSTEX_ACCOUNTS } from "@/lib/postexAccounts"
 import { supabaseServer } from "@/utils/supabase/server"
-
-const POSTEX_API_TOKEN = process.env.POSTEX_API_TOKEN!
 
 export async function POST() {
   try {
@@ -32,42 +32,51 @@ export async function POST() {
       })
     }
 
-    const trackingNumbers = eligible.map((order) => order.tracking_number as string)
-    const batches = chunkArray(trackingNumbers, 50)
+    const grouped: Record<string, string[]> = {}
+    for (const order of eligible) {
+      const account = getWebsitePostExAccount(order.items)
+      grouped[account] ||= []
+      grouped[account].push(order.tracking_number as string)
+    }
     let synced = 0
 
-    for (const batch of batches) {
-      const trackingList = batch.join(",")
+    for (const account of Object.keys(grouped)) {
+      const token = account === "Website default" ? process.env.POSTEX_API_TOKEN : POSTEX_ACCOUNTS[account]
+      if (!token) continue
 
-      const res = await axios.get(
-        "https://api.postex.pk/services/integration/api/order/v1/track-bulk-order",
-        {
-          headers: { token: POSTEX_API_TOKEN },
-          params: { TrackingNumbers: trackingList },
-          timeout: 30000,
+      for (const batch of chunkArray(grouped[account], 50)) {
+        const trackingList = batch.join(",")
+
+        const res = await axios.get(
+          "https://api.postex.pk/services/integration/api/order/v1/track-bulk-order",
+          {
+            headers: { token },
+            params: { TrackingNumbers: trackingList },
+            timeout: 30000,
+          }
+        )
+
+        if (String(res.data?.statusCode) !== "200") continue
+
+        const dist = res.data?.dist || []
+
+        for (const item of dist) {
+          const t = item.trackingResponse
+          if (!t?.trackingNumber) continue
+
+          const { error: updateError } = await supabaseServer
+            .from("orders")
+            .update({
+              transaction_status: t.transactionStatus,
+              pickup_date: t.orderPickupDate || null,
+              delivery_date: t.orderDeliveryDate || null,
+              tracking_response: t,
+              last_synced_at: new Date().toISOString(),
+            })
+            .eq("tracking_number", t.trackingNumber)
+
+          if (!updateError) synced++
         }
-      )
-
-      if (res.data?.statusCode !== "200") continue
-
-      const dist = res.data?.dist || []
-
-      for (const item of dist) {
-        const t = item.trackingResponse
-        if (!t?.trackingNumber) continue
-
-        const { error: updateError } = await supabaseServer
-          .from("orders")
-          .update({
-            transaction_status: t.transactionStatus,
-            pickup_date: t.orderPickupDate || null,
-            delivery_date: t.orderDeliveryDate || null,
-            tracking_response: t,
-            last_synced_at: new Date().toISOString(),
-          })
-          .eq("tracking_number", t.trackingNumber)
-
-        if (!updateError) synced++
       }
     }
 

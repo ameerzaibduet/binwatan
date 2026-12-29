@@ -1,7 +1,7 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
-import { AlertTriangle, PackageCheck, RefreshCw, Search, Truck } from "lucide-react"
+import { useCallback, useEffect, useState } from "react"
+import { AlertTriangle, Check, Copy, PackageCheck, RefreshCw, Search, Truck } from "lucide-react"
 import { supabaseClient } from "@/utils/supabase/client"
 
 type TrackedOrder = {
@@ -39,6 +39,7 @@ export default function TrackingPage() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [syncing, setSyncing] = useState(false)
+  const [copied, setCopied] = useState(false)
   const [query, setQuery] = useState("")
   const [view, setView] = useState<"all" | "late">("late")
   const [error, setError] = useState("")
@@ -108,9 +109,9 @@ export default function TrackingPage() {
       if (result.failures?.length) {
         syncError = `Synced ${result.synced} of ${result.selected} selected parcels. ${result.failures.join("; ")}`
       } else if (result.selected === 0) {
-        setImportMessage(result.message || "No stale PostEx parcels need syncing.")
+        setImportMessage(result.message || "No eligible PostEx parcels need syncing.")
       } else {
-        setImportMessage(`Updated ${result.synced} of ${result.selected} parcels in this batch. Run Sync from PostEx again to check the next stale batch.`)
+        setImportMessage(`Updated ${result.synced} of ${result.selected} active parcels across both PostEx accounts.`)
       }
       await load(true)
       if (syncError) setError(syncError)
@@ -118,6 +119,18 @@ export default function TrackingPage() {
       setError(cause instanceof Error ? cause.message : "PostEx sync failed")
     } finally {
       setSyncing(false)
+    }
+  }
+
+  async function copyLateTrackingNumbers() {
+    const trackingNumbers = lateOrders.map((order) => order.tracking_number).filter(Boolean)
+    if (!trackingNumbers.length) return
+    try {
+      await navigator.clipboard.writeText(trackingNumbers.join("\n"))
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2500)
+    } catch {
+      setError("Could not copy tracking numbers. Please allow clipboard access in your browser.")
     }
   }
 
@@ -201,7 +214,7 @@ export default function TrackingPage() {
     URL.revokeObjectURL(url)
   }
 
-  const lateOrders = useMemo(() => orders.filter(isLate), [orders])
+  const lateOrders = orders.filter(isLate)
   const visibleOrders = (view === "late" ? lateOrders : orders).filter((order) => {
     const needle = query.trim().toLowerCase()
     return !needle || [order.name, order.phone, order.city, order.tracking_number, order.transaction_status].some((value) => String(value || "").toLowerCase().includes(needle))
@@ -216,13 +229,13 @@ export default function TrackingPage() {
           <p className="mt-2 text-sm text-slate-500">Late delivery means picked up by PostEx and still unresolved after {LATE_AFTER_DAYS} days.</p>
         </div>
         <button onClick={() => void syncPostExNow()} disabled={syncing || refreshing} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
-          <Truck size={16} className={syncing ? "animate-pulse" : ""} /> {syncing ? "Syncing up to 50…" : "Sync next 50 from PostEx"}
+          <Truck size={16} className={syncing ? "animate-pulse" : ""} /> {syncing ? "Syncing all active parcels…" : "Sync all active from PostEx"}
         </button>
         <button onClick={() => void load(true)} disabled={refreshing || syncing} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
           <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} /> Refresh
         </button>
       </div>
-      <p className="mt-3 text-xs text-slate-500">A sync checks at most 50 stale parcels from the last 2 months. New PostEx status changes should arrive through the webhook.</p>
+      <p className="mt-3 text-xs text-slate-500">Checks every tracked parcel except delivered, returned, canceled, or NextStep orders. Requests are sent to PostEx in groups of 50 across both accounts.</p>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -259,6 +272,12 @@ export default function TrackingPage() {
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search tracking number, customer, phone, city, status" className="w-full bg-transparent text-sm outline-none" />
       </div>
       {error && <p className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>}
+      {view === "late" && lateOrders.length > 0 && <div className="flex justify-end">
+        <button onClick={() => void copyLateTrackingNumbers()} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+          {copied ? <Check size={16} /> : <Copy size={16} />}
+          {copied ? `Copied ${lateOrders.length} tracking numbers` : `Copy all ${lateOrders.length} late tracking numbers`}
+        </button>
+      </div>}
       {loading ? <p className="py-12 text-center text-sm text-slate-500">Loading tracking records…</p> : visibleOrders.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500"><Truck className="mx-auto mb-3" size={26} />{view === "late" ? "No late deliveries found." : "No tracked parcels found."}</div>
       ) : (
