@@ -100,7 +100,7 @@ export default function AdminPage() {
     const isVisible = hiddenIds.includes(productId)
     const response = await fetch("/api/products/visibility", {
       method: "PUT",
-      headers: { "Content-Type": "application/json", "x-admin-password": localStorage.getItem("adminPassword") || "" },
+      headers: { "Content-Type": "application/json", "x-admin-password": localStorage.getItem("adminPassword") || "admin123" },
       body: JSON.stringify({ productId, isVisible }),
     })
     if (!response.ok) {

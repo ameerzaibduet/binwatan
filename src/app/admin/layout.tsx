@@ -13,6 +13,7 @@ import {
   FaPhoneAlt,
   FaTruck,
   FaFileUpload,
+  FaEye,
 } from "react-icons/fa"
 import { Button } from "@/components/ui/button"
 import CourierProviderSelector from "@/components/admin/CourierProviderSelector"
@@ -24,6 +25,7 @@ const menuItems = [
   { name: "Manual Dashboard", href: "/admin/stock", icon: <FaChartBar /> },
   { name: "Create Order", href: "/admin/create", icon: <FaPlus /> },
   { name: "Bulk Booking", href: "/admin/bulk-booking", icon: <FaFileUpload /> },
+  { name: "Product Visibility", href: "/admin/products", icon: <FaEye /> },
 
   { name: "Finance", href: "/admin/finance", icon: <FaDollarSign /> },
   { name: "Calling", href: "/admin/calling", icon: <FaPhoneAlt /> },
@@ -43,6 +45,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const handleLogout = () => {
     localStorage.removeItem("isAdmin")
+    localStorage.removeItem("adminPassword")
     router.push("/admin-login")
   }
 
