@@ -38,6 +38,7 @@ export default function TrackingPage() {
   const [orders, setOrders] = useState<TrackedOrder[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [syncing, setSyncing] = useState(false)
   const [query, setQuery] = useState("")
   const [view, setView] = useState<"all" | "late">("late")
   const [error, setError] = useState("")
@@ -94,6 +95,31 @@ export default function TrackingPage() {
   }, [])
 
   useEffect(() => { void load() }, [load])
+
+  async function syncPostExNow() {
+    setSyncing(true)
+    setError("")
+    setImportMessage("")
+    let syncError = ""
+    try {
+      const response = await fetch("/api/postex/sync-batch", { method: "POST" })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || "PostEx status sync failed")
+      if (result.failures?.length) {
+        syncError = `Synced ${result.synced} of ${result.selected} selected parcels. ${result.failures.join("; ")}`
+      } else if (result.selected === 0) {
+        setImportMessage(result.message || "No stale PostEx parcels need syncing.")
+      } else {
+        setImportMessage(`Updated ${result.synced} of ${result.selected} parcels in this batch. Run Sync from PostEx again to check the next stale batch.`)
+      }
+      await load(true)
+      if (syncError) setError(syncError)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "PostEx sync failed")
+    } finally {
+      setSyncing(false)
+    }
+  }
 
   function parseCsv(text: string) {
     const rows: string[][] = []
@@ -189,10 +215,14 @@ export default function TrackingPage() {
           <h1 className="mt-1 text-3xl font-bold text-slate-900">Tracking</h1>
           <p className="mt-2 text-sm text-slate-500">Late delivery means picked up by PostEx and still unresolved after {LATE_AFTER_DAYS} days.</p>
         </div>
-        <button onClick={() => void load(true)} disabled={refreshing} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+        <button onClick={() => void syncPostExNow()} disabled={syncing || refreshing} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
+          <Truck size={16} className={syncing ? "animate-pulse" : ""} /> {syncing ? "Syncing up to 50…" : "Sync next 50 from PostEx"}
+        </button>
+        <button onClick={() => void load(true)} disabled={refreshing || syncing} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
           <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} /> Refresh
         </button>
       </div>
+      <p className="mt-3 text-xs text-slate-500">A sync checks at most 50 stale parcels from the last 2 months. New PostEx status changes should arrive through the webhook.</p>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -240,7 +270,7 @@ export default function TrackingPage() {
               <td className="px-4 py-4"><div className="font-medium text-slate-800">{order.name || "—"}</div><div className="mt-1 text-xs text-slate-500">{order.phone || ""}</div></td>
               <td className="px-4 py-4 text-slate-700">{order.transaction_status || "Awaiting PostEx update"}</td>
               <td className="px-4 py-4 text-slate-600">{displayDate(order.pickup_date)}</td>
-              <td className="px-4 py-4 text-slate-600">{displayDate(order.last_synced_at || order.created_at)}</td>
+              <td className="px-4 py-4 text-slate-600">{order.last_synced_at ? displayDate(order.last_synced_at) : <span className="text-amber-700">Not synced yet</span>}</td>
               <td className="px-4 py-4">{isLate(order) ? <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">Late delivery</span> : <span className="text-xs text-slate-400">—</span>}</td>
             </tr>)}</tbody>
           </table>
