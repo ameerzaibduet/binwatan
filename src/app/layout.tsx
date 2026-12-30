@@ -9,11 +9,6 @@ import WhatsappButton from "@/components/ui/WhatsappButton"
 export const metadata: Metadata = {
   title: "Bin Watan",
   description: "Premium Bike Seat Covers by Bin Watan",
-  icons: {
-    icon: "/binwatan.jpeg",
-    shortcut: "/binwatan.jpeg",
-    apple: "/binwatan.jpeg",
-  },
 }
 
 export default function RootLayout({
