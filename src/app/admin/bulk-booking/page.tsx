@@ -1,7 +1,9 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { CircleHelp, Download, FileUp, LoaderCircle, RefreshCw, SearchCheck, Truck } from "lucide-react"
+import { CircleHelp, Download, FileUp, LoaderCircle, Pencil, RefreshCw, SearchCheck, Truck } from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { CITIES } from "@/lib/cities"
 
 type BookingRow = {
   line: number
@@ -10,17 +12,60 @@ type BookingRow = {
   customerPhone: string
   deliveryAddress: string
   cityName: string
-  invoicePayment: number
-  items: number
-  weight: number
+  // Kept as typed so a bad value can be shown and corrected.
+  invoicePayment: string
+  items: string
+  weight: string
   orderDetail: string
-  account?: string
+  account: string
   state: "new" | "ready" | "invalid" | "duplicate-file" | "duplicate-db" | "booked" | "failed" | "needs-review" | "booking"
   message: string
   trackingNumber?: string
 }
 
+type EditableField = "orderRefNumber" | "customerName" | "customerPhone" | "deliveryAddress" | "cityName" | "invoicePayment" | "items" | "weight" | "orderDetail" | "account"
+
 const accounts = ["Khan Zaib", "Nasir", "Usman"]
+
+const requiredFields: [EditableField, string][] = [
+  ["orderRefNumber", "order reference"],
+  ["customerName", "customer name"],
+  ["customerPhone", "customer phone"],
+  ["deliveryAddress", "delivery address"],
+  ["cityName", "city"],
+  ["invoicePayment", "COD amount"],
+]
+
+const refKey = (row: BookingRow) => row.orderRefNumber.trim().toLowerCase()
+
+// Booked rows, and rows that may have been booked, must never be edited or sent again.
+const isLocked = (row: BookingRow) => row.state === "booked" || row.state === "booking" || row.state === "needs-review"
+
+function findProblems(row: BookingRow) {
+  const problems = requiredFields.filter(([key]) => !row[key].trim()).map(([, label]) => `Missing ${label}`)
+  const amount = Number(row.invoicePayment)
+  const items = Number(row.items)
+  const weight = Number(row.weight)
+  if (row.invoicePayment.trim() && (!Number.isFinite(amount) || amount < 0)) problems.push(`Invalid COD amount: ${row.invoicePayment}`)
+  if (!Number.isInteger(items) || items < 1) problems.push("Items must be a whole number, 1 or more")
+  if (!Number.isFinite(weight) || weight <= 0) problems.push("Weight must be greater than 0")
+  if (!accounts.includes(row.account)) problems.push(`Unknown PostEx account: ${row.account}`)
+  return problems
+}
+
+// Flags repeated references, and releases rows whose reference is no longer repeated.
+function markFileDuplicates(rows: BookingRow[]): BookingRow[] {
+  const seen = new Set(rows.filter(isLocked).map(refKey))
+  return rows.map((row) => {
+    if (isLocked(row)) return row
+    const key = refKey(row)
+    const repeated = !!key && seen.has(key)
+    if (key) seen.add(key)
+    if (repeated && row.state !== "invalid") return { ...row, state: "duplicate-file", message: "Another row in this CSV has the same reference." }
+    if (!repeated && row.state === "duplicate-file") return { ...row, state: "new", message: "" }
+    return row
+  })
+}
 
 function parseCsv(text: string): string[][] {
   const rows: string[][] = []
@@ -67,6 +112,10 @@ export default function BulkBookingPage() {
   const [booking, setBooking] = useState(false)
   const [notice, setNotice] = useState("")
   const [error, setError] = useState("")
+  const [draft, setDraft] = useState<BookingRow | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [progress, setProgress] = useState("")
+  const busy = checking || booking || saving
 
   async function readFile(file?: File) {
     if (!file) return
@@ -88,125 +137,175 @@ export default function BulkBookingPage() {
         account: ["postex_account", "account"],
       }
       const index = Object.fromEntries(Object.entries(aliases).map(([key, names]) => [key, headers.findIndex((header) => names.includes(header))]))
-      const required = ["orderRefNumber", "customerName", "customerPhone", "deliveryAddress", "cityName", "invoicePayment"]
-      const missing = required.filter((key) => index[key] < 0)
+      const missing = requiredFields.filter(([key]) => index[key] < 0).map(([key]) => aliases[key][0])
       if (missing.length) throw new Error(`Missing required column(s): ${missing.join(", ")}`)
 
       const parsed: BookingRow[] = raw.slice(1).map((values, offset): BookingRow => {
         const val = (key: string) => index[key] >= 0 ? values[index[key]] || "" : ""
-        const orderRefNumber = val("orderRefNumber")
-        const invoicePayment = Number(val("invoicePayment"))
-        const items = Number(val("items") || 1)
-        const weight = Number(val("weight") || 1)
-        const csvAccount = val("account")
-        const problems: string[] = []
-        for (const key of required) if (!val(key)) problems.push(`Missing ${key}`)
-        if (val("invoicePayment") && !Number.isFinite(invoicePayment)) problems.push("Invalid invoice payment")
-        if (!Number.isFinite(items) || items < 1) problems.push("Items must be 1 or more")
-        if (!Number.isFinite(weight) || weight <= 0) problems.push("Weight must be greater than 0")
-        if (csvAccount && !accounts.includes(csvAccount)) problems.push(`Unknown PostEx account: ${csvAccount}`)
-        return {
+        const row: BookingRow = {
           line: offset + 2,
-          orderRefNumber,
+          orderRefNumber: val("orderRefNumber"),
           customerName: val("customerName"),
           customerPhone: val("customerPhone"),
           deliveryAddress: val("deliveryAddress"),
           cityName: val("cityName"),
-          invoicePayment,
-          items,
-          weight,
+          invoicePayment: val("invoicePayment"),
+          items: val("items") || "1",
+          weight: val("weight") || "1",
           orderDetail: val("orderDetail"),
-          account: csvAccount || account,
-          state: problems.length ? "invalid" : "new",
-          message: problems.join("; "),
+          account: val("account") || account,
+          state: "new",
+          message: "",
         }
+        const problems = findProblems(row)
+        return problems.length ? { ...row, state: "invalid", message: problems.join("; ") } : row
       }).filter((row) => row.orderRefNumber || row.customerName || row.cityName)
 
-      const seen = new Set<string>()
-      for (const row of parsed) {
-        const key = row.orderRefNumber.trim().toLowerCase()
-        if (!key) continue
-        if (seen.has(key) && row.state !== "invalid") { row.state = "duplicate-file"; row.message = "Same reference appears earlier in this CSV." }
-        seen.add(key)
-      }
       if (!parsed.length) throw new Error("No order rows found in the CSV.")
-      setRows(parsed)
-      setNotice(`Loaded ${parsed.length} row(s). Select Check CSV before booking.`)
+      setRows(markFileDuplicates(parsed))
+      setNotice(`Loaded ${parsed.length} row(s). Edit any row that needs a change, then select Check CSV.`)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not read CSV")
     }
   }
 
+  // Checks rows against PostEx cities and saved manual orders. Returns the rows with their new state.
+  async function preflight(targets: BookingRow[]): Promise<BookingRow[]> {
+    const cityResponse = await fetch("/api/postex/operational-cities", { cache: "no-store" })
+    const cityData = await cityResponse.json()
+    if (!cityResponse.ok) throw new Error(cityData.error || "Could not load PostEx cities")
+    const availableCities: string[] = (cityData.dist || []).map((city: { cityName?: string }) => city.cityName).filter(Boolean)
+    if (!availableCities.length) throw new Error("PostEx returned no delivery cities. Check the API token before booking.")
+    setCities(availableCities)
+    const existing = await findExisting(targets)
+    const cityLookup = new Map(availableCities.map((city) => [city.trim().toLowerCase(), city]))
+    return targets.map((row): BookingRow => {
+      const duplicate = existing.get(refKey(row))
+      if (duplicate !== undefined) return { ...row, state: "duplicate-db", message: duplicate ? `Already recorded with tracking ${duplicate}` : "Reference already exists in manual orders." }
+      const supportedCity = cityLookup.get(row.cityName.trim().toLowerCase())
+      if (!supportedCity) return { ...row, state: "invalid", message: `PostEx does not list “${row.cityName}” as a delivery city.` }
+      return { ...row, cityName: supportedCity, state: "ready", message: "Checks passed. Ready to book." }
+    })
+  }
+
+  async function findExisting(targets: BookingRow[]) {
+    const response = await fetch("/api/postex/manual-booking-check", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ references: targets.map((row) => row.orderRefNumber) }),
+    })
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error || "Could not check existing order references")
+    return new Map<string, string | null>((data.existing || []).map((item: { reference: string; trackingNumber: string | null }) => [item.reference.trim().toLowerCase(), item.trackingNumber]))
+  }
+
+  function replaceRows(updated: BookingRow[]) {
+    const byLine = new Map(updated.map((row) => [row.line, row]))
+    setRows((current) => current.map((row) => byLine.get(row.line) || row))
+  }
+
   async function checkCsv() {
+    const targets = rows.filter((row) => row.state === "new" || row.state === "ready")
+    if (!targets.length) return
     setChecking(true); setError(""); setNotice("")
     try {
-      const cityResponse = await fetch("/api/postex/operational-cities", { cache: "no-store" })
-      const cityData = await cityResponse.json()
-      if (!cityResponse.ok) throw new Error(cityData.error || "Could not load PostEx cities")
-      const availableCities: string[] = (cityData.dist || []).map((city: { cityName?: string }) => city.cityName).filter(Boolean)
-      if (!availableCities.length) throw new Error("PostEx returned no delivery cities. Check the API token before booking.")
-      setCities(availableCities)
-      const refs = rows.filter((row) => row.state === "new" || row.state === "ready").map((row) => row.orderRefNumber)
-      const duplicateResponse = await fetch("/api/postex/manual-booking-check", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ references: refs }),
-      })
-      const duplicateData = await duplicateResponse.json()
-      if (!duplicateResponse.ok) throw new Error(duplicateData.error || "Could not check existing order references")
-      const existing = new Map<string, string | null>((duplicateData.existing || []).map((item: { reference: string; trackingNumber: string | null }) => [item.reference.toLowerCase(), item.trackingNumber]))
-      const cityLookup = new Map(availableCities.map((city) => [city.trim().toLowerCase(), city]))
-      setRows((current) => current.map((row) => {
-        if (row.state === "invalid" || row.state === "duplicate-file") return row
-        const duplicate = existing.get(row.orderRefNumber.toLowerCase())
-        if (duplicate !== undefined) return { ...row, state: "duplicate-db", message: duplicate ? `Already recorded with tracking ${duplicate}` : "Reference already exists in manual orders." }
-        const supportedCity = cityLookup.get(row.cityName.trim().toLowerCase())
-        if (!supportedCity) return { ...row, state: "invalid", message: `PostEx does not list “${row.cityName}” as a delivery city.` }
-        return { ...row, cityName: supportedCity, state: "ready", message: "Checks passed. Ready to book." }
-      }))
-      setNotice(`Checked ${rows.length} row(s) against ${availableCities.length} PostEx delivery cities and existing manual orders.`)
+      const checked = await preflight(targets)
+      replaceRows(checked)
+      const ready = checked.filter((row) => row.state === "ready").length
+      setNotice(`Checked ${checked.length} row(s): ${ready} ready to book, ${checked.length - ready} need a correction.`)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Preflight check failed")
     } finally { setChecking(false) }
   }
 
-  async function bookRows(retryOnly = false) {
-    const targets = rows.filter((row) => retryOnly ? row.state === "failed" : row.state === "ready")
+  // Sends one order and resolves to the row with its outcome.
+  async function bookOne(target: BookingRow): Promise<BookingRow> {
+    const unknown = "No clear answer came back, so this order may already be booked. Select Check status before sending it again."
+    try {
+      const response = await fetch("/api/postex/manual-create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          referenceId: target.orderRefNumber,
+          orderRefNumber: target.orderRefNumber,
+          customerName: target.customerName,
+          customerPhone: target.customerPhone,
+          deliveryAddress: target.deliveryAddress,
+          cityName: target.cityName,
+          invoicePayment: Number(target.invoicePayment),
+          items: Number(target.items),
+          weight: Number(target.weight),
+          orderDetail: target.orderDetail || `WhatsApp order (${target.items} item${Number(target.items) === 1 ? "" : "s"})`,
+          postexAccount: target.account,
+        }),
+      })
+      const result = await response.json()
+      if (response.ok && result.trackingNumber) return { ...target, state: "booked", trackingNumber: result.trackingNumber, message: "Booked and saved to manual orders." }
+      if (result.duplicate) return { ...target, state: "duplicate-db", message: result.error }
+      if (result.trackingNumber) return { ...target, state: "needs-review", trackingNumber: result.trackingNumber, message: result.error }
+      if (result.uncertain) return { ...target, state: "needs-review", message: unknown }
+      return { ...target, state: "failed", message: result.error || result.statusMessage || "PostEx did not confirm this booking" }
+    } catch {
+      return { ...target, state: "needs-review", message: unknown }
+    }
+  }
+
+  async function bookRows(targets: BookingRow[]) {
     if (!targets.length) return
     setBooking(true); setError(""); setNotice("")
-    let completed = 0
+    const results: BookingRow[] = []
     for (const target of targets) {
-      setRows((current) => current.map((row) => row.line === target.line ? { ...row, state: "booking", message: "Sending booking request to PostEx…" } : row))
-      let responseTracking: string | undefined
-      try {
-        const response = await fetch("/api/postex/manual-create", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            referenceId: target.orderRefNumber,
-            orderRefNumber: target.orderRefNumber,
-            customerName: target.customerName,
-            customerPhone: target.customerPhone,
-            deliveryAddress: target.deliveryAddress,
-            cityName: target.cityName,
-            invoicePayment: target.invoicePayment,
-            items: target.items,
-            weight: target.weight,
-            orderDetail: target.orderDetail || `WhatsApp order (${target.items} item${target.items === 1 ? "" : "s"})`,
-            postexAccount: target.account || account,
-          }),
-        })
-        const result = await response.json()
-        responseTracking = result.trackingNumber
-        if (!response.ok || !result.trackingNumber) throw new Error(result.error || result.statusMessage || "PostEx did not confirm this booking")
-        completed++
-        setRows((current) => current.map((row) => row.line === target.line ? { ...row, state: "booked", trackingNumber: result.trackingNumber, message: "Booked and saved to manual orders." } : row))
-      } catch (cause) {
-        const message = cause instanceof Error ? cause.message : "Booking request failed"
-        setRows((current) => current.map((row) => row.line === target.line ? { ...row, state: responseTracking ? "needs-review" : "failed", trackingNumber: responseTracking, message } : row))
-      }
+      setProgress(`Booking ${results.length + 1} of ${targets.length}…`)
+      replaceRows([{ ...target, state: "booking", message: "Sending booking request to PostEx…" }])
+      const result = await bookOne(target)
+      results.push(result)
+      replaceRows([result])
     }
-    setNotice(`Booking run finished: ${completed} booked, ${targets.length - completed} need attention.`)
+    const completed = results.filter((row) => row.state === "booked").length
+    const summary = `Booking run finished: ${completed} booked, ${results.length - completed} need attention.`
+    if (completed === results.length) setNotice(summary)
+    else setError(`${summary} The reason is shown on each row; select Edit to correct it and book again.`)
     setBooking(false)
+    // A single order booked from the editor goes straight back to it if PostEx rejects it.
+    if (results.length === 1 && !isLocked(results[0])) setDraft(results[0])
   }
+
+  // For orders with an unknown outcome: only release them for editing if they are not saved.
+  async function checkStatus(row: BookingRow) {
+    setChecking(true); setError(""); setNotice("")
+    try {
+      const existing = await findExisting([row])
+      const tracking = existing.get(refKey(row))
+      if (tracking) replaceRows([{ ...row, state: "booked", trackingNumber: tracking, message: "Found in manual orders. It was booked." }])
+      else if (confirm(`${row.orderRefNumber} is not saved in manual orders, but PostEx may still have it.\n\nCheck the PostEx portal first. Is it missing there too, so it can be sent again?`)) replaceRows([{ ...row, state: "failed", message: "Confirmed as not booked. Edit or retry it." }])
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not check this order")
+    } finally { setChecking(false) }
+  }
+
+  async function saveDraft(bookNow: boolean) {
+    if (!draft || busy) return
+    const trimmed = { ...draft }
+    for (const key of ["orderRefNumber", "customerName", "customerPhone", "deliveryAddress", "cityName", "invoicePayment", "items", "weight", "orderDetail"] as const) trimmed[key] = trimmed[key].trim()
+    const problems = findProblems(trimmed)
+    let edited: BookingRow = { ...trimmed, state: problems.length ? "invalid" : "new", message: problems.join("; ") }
+    if (!problems.length && rows.some((row) => row.line !== edited.line && refKey(row) === refKey(edited))) {
+      edited = { ...edited, state: "duplicate-file", message: "Another row in this CSV has the same reference." }
+    }
+    setSaving(true); setError(""); setNotice("")
+    try {
+      if (edited.state === "new") [edited] = await preflight([edited])
+    } catch (cause) {
+      edited = { ...edited, message: `Saved, but not checked: ${cause instanceof Error ? cause.message : "the check failed"}` }
+    } finally { setSaving(false) }
+    setRows((current) => markFileDuplicates(current.map((row) => row.line === edited.line ? edited : row)))
+    if (edited.state !== "ready") { setDraft(edited); return }
+    setDraft(null)
+    if (bookNow) await bookRows([edited])
+    else setNotice(`${edited.orderRefNumber} saved. It is ready to book.`)
+  }
+
+  const field = (key: EditableField, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, wide = false) => <label className={`text-xs font-semibold text-slate-600 ${wide ? "sm:col-span-2" : ""}`}>{label}
+    <input {...props} name={key} value={draft?.[key] ?? ""} disabled={saving} onChange={(event) => setDraft((current) => current && { ...current, [key]: event.target.value })} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-orange-400 disabled:opacity-60" />
+  </label>
 
   function downloadTemplate() {
     const csv = "order_ref_number,customer_name,customer_phone,delivery_address,city_name,invoice_payment,items,weight,order_detail,postex_account\nORD-WA-1001,Ali Khan,03001234567,House 1 Street 2,Karachi,2500,1,1,WhatsApp order,Khan Zaib\n"
@@ -220,7 +319,7 @@ export default function BulkBookingPage() {
     const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" })); const link = document.createElement("a"); link.href = url; link.download = "postex-booking-results.csv"; link.click(); URL.revokeObjectURL(url)
   }
 
-  const counts = useMemo(() => ({ ready: rows.filter((row) => row.state === "ready").length, booked: rows.filter((row) => row.state === "booked").length, failed: rows.filter((row) => row.state === "failed").length, invalid: rows.filter((row) => row.state === "invalid" || row.state.startsWith("duplicate") || row.state === "needs-review").length }), [rows])
+  const counts = useMemo(() => ({ checkable: rows.filter((row) => row.state === "new" || row.state === "ready").length, ready: rows.filter((row) => row.state === "ready").length, booked: rows.filter((row) => row.state === "booked").length, failed: rows.filter((row) => row.state === "failed").length, invalid: rows.filter((row) => row.state === "invalid" || row.state.startsWith("duplicate") || row.state === "needs-review").length }), [rows])
 
   return <div className="space-y-6">
     <div>
@@ -241,23 +340,54 @@ export default function BulkBookingPage() {
             {accounts.map((item) => <option key={item}>{item}</option>)}
           </select>
           <button onClick={downloadTemplate} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50"><Download size={16} /> Template</button>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"><FileUp size={16} /> Upload CSV<input type="file" accept=".csv,text/csv" className="hidden" disabled={checking || booking} onChange={(event) => { void readFile(event.target.files?.[0]); event.currentTarget.value = "" }} /></label>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"><FileUp size={16} /> Upload CSV<input type="file" accept=".csv,text/csv" className="hidden" disabled={busy} onChange={(event) => { void readFile(event.target.files?.[0]); event.currentTarget.value = "" }} /></label>
         </div>
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
-        <button onClick={() => void checkCsv()} disabled={!rows.length || checking || booking} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><SearchCheck size={16} />{checking ? "Checking cities and duplicates…" : "2. Check CSV"}</button>
-        <button onClick={() => void bookRows()} disabled={!counts.ready || booking || checking} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><Truck size={16} />{booking ? "Booking…" : `3. Book ${counts.ready} ready order(s)`}</button>
-        <button onClick={() => void bookRows(true)} disabled={!counts.failed || booking || checking} className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-4 py-2.5 text-sm font-semibold text-red-700 disabled:opacity-50"><RefreshCw size={16} />Retry failed ({counts.failed})</button>
+        <button onClick={() => void checkCsv()} disabled={!counts.checkable || busy} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><SearchCheck size={16} />{checking ? "Checking cities and duplicates…" : "2. Check CSV"}</button>
+        <button onClick={() => void bookRows(rows.filter((row) => row.state === "ready"))} disabled={!counts.ready || busy} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><Truck size={16} />{booking ? progress : `3. Book ${counts.ready} ready order(s)`}</button>
+        <button onClick={() => void bookRows(rows.filter((row) => row.state === "failed"))} disabled={!counts.failed || busy} className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-4 py-2.5 text-sm font-semibold text-red-700 disabled:opacity-50"><RefreshCw size={16} />Retry failed ({counts.failed})</button>
         {!!rows.length && <button onClick={downloadResults} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700"><Download size={16} />Export results</button>}
       </div>
-      <div className="mt-4 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900"><CircleHelp size={16} className="mt-0.5 shrink-0" />Only click Book after the preflight passes. Each row is sent separately, and rows already saved in manual orders are blocked by reference number.</div>
+      <div className="mt-4 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900"><CircleHelp size={16} className="mt-0.5 shrink-0" />Orders are sent one at a time. If one fails, the rest continue and its reason is shown on the row, where you can edit it and book it again. References already saved in manual orders are blocked.</div>
       {notice && <p className="mt-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
       {error && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
     </section>
 
     {rows.length > 0 && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4"><div><h2 className="font-bold text-slate-900">Booking review</h2><p className="mt-1 text-xs text-slate-500">{rows.length} CSV rows · {cities.length ? `${cities.length} supported delivery cities loaded` : "Run checks before booking"}</p></div><div className="flex gap-2 text-xs"><span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-800">Ready {counts.ready}</span><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-800">Booked {counts.booked}</span><span className="rounded-full bg-red-50 px-2.5 py-1 text-red-800">Needs attention {counts.invalid + counts.failed}</span></div></div>
-      <div className="overflow-x-auto"><table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">CSV row / reference</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">City</th><th className="px-4 py-3">COD</th><th className="px-4 py-3">Account</th><th className="px-4 py-3">Result</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row) => <tr key={row.line}><td className="px-4 py-3"><div className="font-semibold">#{row.line} · {row.orderRefNumber || "No reference"}</div>{row.trackingNumber && <div className="mt-1 text-xs text-emerald-700">Tracking: {row.trackingNumber}</div>}</td><td className="px-4 py-3"><div>{row.customerName || "—"}</div><div className="text-xs text-slate-500">{row.customerPhone || ""}</div></td><td className="px-4 py-3">{row.cityName || "—"}</td><td className="px-4 py-3">{Number(row.invoicePayment || 0).toLocaleString("en-PK")}</td><td className="px-4 py-3">{row.account || account}</td><td className="px-4 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${statusClasses(row.state)}`}>{row.state === "duplicate-db" ? "Already exists" : row.state === "duplicate-file" ? "Duplicate in CSV" : row.state === "needs-review" ? "Needs review" : row.state === "booking" ? <span className="inline-flex items-center gap-1"><LoaderCircle size={12} className="animate-spin" /> Booking</span> : row.state}</span><p className="mt-1 max-w-md text-xs text-slate-500">{row.message}</p></td></tr>)}</tbody></table></div>
+      <div className="overflow-x-auto"><table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">CSV row / reference</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">City</th><th className="px-4 py-3">COD</th><th className="px-4 py-3">Account</th><th className="px-4 py-3">Result</th><th className="px-4 py-3"><span className="sr-only">Actions</span></th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row) => <tr key={row.line} className={row.state === "failed" || row.state === "invalid" || row.state === "needs-review" ? "bg-red-50/50" : undefined}><td className="px-4 py-3"><div className="font-semibold">#{row.line} · {row.orderRefNumber || "No reference"}</div>{row.trackingNumber && <div className="mt-1 text-xs text-emerald-700">Tracking: {row.trackingNumber}</div>}</td><td className="px-4 py-3"><div>{row.customerName || "—"}</div><div className="text-xs text-slate-500">{row.customerPhone}</div><div className="max-w-56 truncate text-xs text-slate-500" title={row.deliveryAddress}>{row.deliveryAddress}</div></td><td className="px-4 py-3">{row.cityName || "—"}</td><td className="px-4 py-3">{Number.isFinite(Number(row.invoicePayment)) ? Number(row.invoicePayment).toLocaleString("en-PK") : row.invoicePayment}</td><td className="px-4 py-3">{row.account}</td><td className="px-4 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${statusClasses(row.state)}`}>{row.state === "duplicate-db" ? "Already exists" : row.state === "duplicate-file" ? "Duplicate in CSV" : row.state === "needs-review" ? "Needs review" : row.state === "booking" ? <span className="inline-flex items-center gap-1"><LoaderCircle size={12} className="animate-spin" /> Booking</span> : row.state}</span><p className={`mt-1 max-w-md text-xs ${["failed", "invalid", "needs-review"].includes(row.state) ? "font-medium text-red-700" : "text-slate-500"}`}>{row.message}</p></td><td className="px-4 py-3 text-right">{!isLocked(row) && <button onClick={() => setDraft(row)} disabled={busy} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Pencil size={14} />Edit</button>}{row.state === "needs-review" && !row.trackingNumber && <button onClick={() => void checkStatus(row)} disabled={busy} className="whitespace-nowrap rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">Check status</button>}</td></tr>)}</tbody></table></div>
     </section>}
+
+    <Dialog open={!!draft} onOpenChange={(open) => { if (!open && !saving) setDraft(null) }}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogTitle>Edit order {draft && `(CSV row ${draft.line})`}</DialogTitle>
+        <DialogDescription>Changes apply here only; your CSV file is not altered.</DialogDescription>
+        {draft?.message && draft.state !== "ready" && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{draft.message}</p>}
+        <form onSubmit={(event) => { event.preventDefault(); void saveDraft(false) }} className="grid gap-3 sm:grid-cols-2">
+          {field("orderRefNumber", "Order reference")}
+          <label className="text-xs font-semibold text-slate-600">PostEx account
+            <select name="account" value={draft?.account ?? ""} disabled={saving} onChange={(event) => setDraft((current) => current && { ...current, account: event.target.value })} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900">
+              {draft && !accounts.includes(draft.account) && <option value={draft.account}>{draft.account} (unknown)</option>}
+              {accounts.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </label>
+          {field("customerName", "Customer name")}
+          {field("customerPhone", "Customer phone", { type: "tel" })}
+          {field("deliveryAddress", "Delivery address", {}, true)}
+          {field("cityName", "City", { list: "postex-cities", autoComplete: "off" })}
+          <datalist id="postex-cities">{(cities.length ? cities : CITIES).map((city, position) => <option key={`${city}-${position}`} value={city} />)}</datalist>
+          {field("invoicePayment", "COD amount", { inputMode: "decimal" })}
+          {field("items", "Items", { inputMode: "numeric" })}
+          {field("weight", "Weight (kg)", { inputMode: "decimal" })}
+          {field("orderDetail", "Order detail", {}, true)}
+          <div className="mt-2 flex flex-wrap justify-end gap-2 sm:col-span-2">
+            <button type="button" onClick={() => setDraft(null)} disabled={saving} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:opacity-50">Cancel</button>
+            <button type="submit" disabled={saving} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{saving ? "Checking…" : "Save"}</button>
+            <button type="button" onClick={() => void saveDraft(true)} disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"><Truck size={16} />Save &amp; book</button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   </div>
 }

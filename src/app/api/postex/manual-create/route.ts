@@ -5,6 +5,7 @@ import { supabaseServer } from "@/utils/supabase/server"
 
 export async function POST(req: Request) {
   let bookedTrackingNumber: string | null = null
+  let sentToPostEx = false
   try {
     const body = await req.json()
 
@@ -51,6 +52,7 @@ export async function POST(req: Request) {
       orderDetail: body.orderDetail,
     }
 
+    sentToPostEx = true
     const response = await axios.post(
       "https://api.postex.pk/services/integration/api/order/v3/create-order",
       payload,
@@ -117,6 +119,8 @@ export async function POST(req: Request) {
           ? `PostEx booked tracking ${bookedTrackingNumber}, but saving it to your database failed. Do not retry until this tracking number is checked in PostEx.`
           : err.response?.data?.statusMessage || err.message || "Server Error",
         trackingNumber: bookedTrackingNumber,
+        // The request left, but PostEx gave no usable reply: it may or may not have been booked.
+        uncertain: sentToPostEx && !bookedTrackingNumber && (!err.response || (err.response.status >= 500 && !err.response.data?.statusMessage)),
       },
       { status: 500 }
     )
