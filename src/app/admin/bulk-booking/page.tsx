@@ -174,7 +174,7 @@ export default function BulkBookingPage() {
     const cityResponse = await fetch("/api/postex/operational-cities", { cache: "no-store" })
     const cityData = await cityResponse.json()
     if (!cityResponse.ok) throw new Error(cityData.error || "Could not load PostEx cities")
-    const availableCities: string[] = (cityData.dist || []).map((city: { cityName?: string }) => city.cityName).filter(Boolean)
+    const availableCities: string[] = (cityData.dist || []).map((city: { operationalCityName?: string }) => city.operationalCityName?.trim()).filter(Boolean)
     if (!availableCities.length) throw new Error("PostEx returned no delivery cities. Check the API token before booking.")
     setCities(availableCities)
     const existing = await findExisting(targets)
