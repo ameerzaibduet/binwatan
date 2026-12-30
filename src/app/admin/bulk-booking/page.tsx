@@ -117,6 +117,12 @@ export default function BulkBookingPage() {
   const [progress, setProgress] = useState("")
   const busy = checking || booking || saving
 
+  // The selected account applies to every order that has not been sent yet.
+  function selectAccount(next: string) {
+    setAccount(next)
+    setRows((current) => current.map((row) => isLocked(row) ? row : { ...row, account: next }))
+  }
+
   async function readFile(file?: File) {
     if (!file) return
     setError(""); setNotice("")
@@ -134,7 +140,6 @@ export default function BulkBookingPage() {
         items: ["items", "quantity"],
         weight: ["weight", "weight_kg"],
         orderDetail: ["order_detail", "details", "product"],
-        account: ["postex_account", "account"],
       }
       const index = Object.fromEntries(Object.entries(aliases).map(([key, names]) => [key, headers.findIndex((header) => names.includes(header))]))
       const missing = requiredFields.filter(([key]) => index[key] < 0).map(([key]) => aliases[key][0])
@@ -153,7 +158,7 @@ export default function BulkBookingPage() {
           items: val("items") || "1",
           weight: val("weight") || "1",
           orderDetail: val("orderDetail"),
-          account: val("account") || account,
+          account,
           state: "new",
           message: "",
         }
@@ -308,7 +313,7 @@ export default function BulkBookingPage() {
   </label>
 
   function downloadTemplate() {
-    const csv = "order_ref_number,customer_name,customer_phone,delivery_address,city_name,invoice_payment,items,weight,order_detail,postex_account\nORD-WA-1001,Ali Khan,03001234567,House 1 Street 2,Karachi,2500,1,1,WhatsApp order,Khan Zaib\n"
+    const csv = "order_ref_number,customer_name,customer_phone,delivery_address,city_name,invoice_payment,items,weight,order_detail\nORD-WA-1001,Ali Khan,03001234567,House 1 Street 2,Karachi,2500,1,1,WhatsApp order\n"
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }))
     const link = document.createElement("a"); link.href = url; link.download = "postex-manual-booking-template.csv"; link.click(); URL.revokeObjectURL(url)
   }
@@ -332,11 +337,11 @@ export default function BulkBookingPage() {
       <div className="grid gap-5 lg:grid-cols-[1fr_auto] lg:items-end">
         <div>
           <h2 className="font-bold text-slate-900">1. Prepare and upload CSV</h2>
-          <p className="mt-1 text-sm text-slate-500">Required columns: order_ref_number, customer_name, customer_phone, delivery_address, city_name, invoice_payment. Items, weight, order_detail, and postex_account are optional.</p>
+          <p className="mt-1 text-sm text-slate-500">Required columns: order_ref_number, customer_name, customer_phone, delivery_address, city_name, invoice_payment. Items, weight, and order_detail are optional. Orders are booked in the PostEx account selected here; an account column in the CSV is ignored.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="text-sm font-medium text-slate-700">Default account</label>
-          <select value={account} onChange={(event) => setAccount(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+          <label htmlFor="postex-account" className="text-sm font-medium text-slate-700">Book in account</label>
+          <select id="postex-account" value={account} disabled={busy} onChange={(event) => selectAccount(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
             {accounts.map((item) => <option key={item}>{item}</option>)}
           </select>
           <button onClick={downloadTemplate} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50"><Download size={16} /> Template</button>
