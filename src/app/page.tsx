@@ -2,13 +2,16 @@
 
 import Hero from "@/components/Hero"
 import ProductCard from "@/components/ProductCard"
-import { categoryBanners, ColorBanner } from "@/components/PromoBanners"
+import { categoryBanners, ParachuteBanner } from "@/components/PromoBanners"
 import { motion } from "framer-motion"
 import { Products } from "@/lib/products"
 import Image from "next/image"
 import { Minus } from "lucide-react"
 import Link from "next/link"
 import { useProductVisibility } from "@/lib/use-hidden-products"
+
+// Categories that get a banner above their products on this page.
+const bannerCategories = ["Rain Suites", "Comando Covers", "Shawls"]
 
 export default function HomePage() {
   const { hiddenIds, ready } = useProductVisibility()
@@ -126,7 +129,7 @@ export default function HomePage() {
           <div className="space-y-14">
             {productGroups.map((group) => {
               // Wait for the hidden list so a banner never flashes for a hidden category.
-              const CategoryBanner = ready ? categoryBanners[group.category] : undefined
+              const CategoryBanner = ready && bannerCategories.includes(group.category) ? categoryBanners[group.category] : undefined
               return (
               <div key={group.category}>
                 {CategoryBanner && <div className="mb-14"><CategoryBanner /></div>}
@@ -170,7 +173,7 @@ export default function HomePage() {
       {/* 4. Promotional Banner */}
       {ready && visibleProducts.some((p) => p.category === "Parachute") && (
         <div className="mx-auto max-w-7xl px-6 py-16">
-          <ColorBanner />
+          <ParachuteBanner />
         </div>
       )}
 
