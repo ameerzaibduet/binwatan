@@ -61,9 +61,10 @@ export default function HomePage() {
       image: "/rexine.png",
       href: "/category/Rexine",
     },
-  
-   
-  ]
+  ].filter(({ href }) => {
+    const category = decodeURIComponent(href.replace("/category/", "")).toLowerCase()
+    return visibleProducts.some((p) => p.category.toLowerCase() === category)
+  })
 
   return (
     <main className="bg-[#FCFCFC] text-slate-900 selection:bg-slate-200 antialiased">
@@ -84,7 +85,8 @@ export default function HomePage() {
           </div>
         </div>
 
-        <div className="category-scroll overflow-x-auto pb-2">
+        {/* Keeps its space until the hidden list loads, so hidden categories never flash. */}
+        <div className={`category-scroll overflow-x-auto pb-2 ${ready ? "" : "invisible"}`}>
           <div className="mx-auto flex min-w-max snap-x snap-mandatory gap-4 pr-12 md:min-w-0 md:max-w-2xl md:justify-center md:gap-6 md:pr-0">
             {categories.map((cat) => (
               <Link

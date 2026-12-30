@@ -4,6 +4,8 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useCart } from "@/lib/use-cart"
 import { useCartUI } from "@/lib/use-cart-ui"
+import { Products } from "@/lib/products"
+import { useHiddenProducts } from "@/lib/use-hidden-products"
 import { useState } from "react"
 import { ShoppingCart, Menu, ChevronDown, X, Home, Package } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -19,7 +21,11 @@ export default function Navbar() {
   const [categoryOpen, setCategoryOpen] = useState(false)
 
   const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0)
-  const categories = ["Parachute", "Rexine", "Car Top Cover", "Rain Suites"]
+  const hiddenIds = useHiddenProducts()
+  // Only categories with at least one visible product, in catalog order.
+  const categories = Array.from(
+    new Set(Products.filter((product) => !hiddenIds.includes(product.id)).map((product) => product.category))
+  )
 
   return (
     <header className="bg-[#1E1E1E] shadow-md sticky top-0 z-50">
@@ -69,7 +75,7 @@ export default function Navbar() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
                   transition={{ duration: 0.2 }}
-                  className="absolute left-0 top-full mt-1 bg-[#1E1E1E] border border-[#E5E7EB] p-2 rounded shadow-md w-36 z-50"
+                  className="absolute left-0 top-full mt-1 bg-[#1E1E1E] border border-[#E5E7EB] p-2 rounded shadow-md w-44 z-50"
                 >
                   <div className="flex flex-col gap-2">
                     {categories.map((cat) => (
@@ -153,7 +159,7 @@ export default function Navbar() {
                 animate={{ x: 0 }}
                 exit={{ x: "100%" }}
                 transition={{ type: "tween", duration: 0.25 }}
-                className="fixed top-0 right-0 h-full w-64 bg-[#1E1E1E] shadow-lg z-50 flex flex-col p-4"
+                className="fixed top-0 right-0 h-full w-64 bg-[#1E1E1E] shadow-lg z-50 flex flex-col overflow-y-auto p-4"
               >
                 <div className="flex justify-between items-center mb-4">
                   <span className="text-white text-lg font-bold">Menu</span>
