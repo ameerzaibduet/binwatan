@@ -1,0 +1,72 @@
+/* Only transform and opacity are animated, and loops run only while a banner is on screen. */
+
+.rain {
+  position: absolute;
+  inset: -240px 0 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' stroke='white' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M30 12l-5 30M96 60l-6 38M170 20l-4 26M214 92l-6 36M56 130l-5 30M130 150l-6 40M190 176l-5 32M20 196l-4 26M84 206l-4 24'/%3E%3C/svg%3E");
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.figure {
+  transform: translateX(var(--from, 60px));
+  transition: transform 900ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: calc(var(--i) * 90ms);
+}
+
+.strip {
+  transform: translateY(var(--from, 40%));
+  transition:
+    transform 900ms cubic-bezier(0.16, 1, 0.3, 1),
+    flex-grow 400ms ease;
+  transition-delay: calc(var(--i) * 80ms), 0ms;
+}
+
+.seen .figure,
+.seen .strip {
+  transform: none;
+}
+
+/* Ends centred on the shawl, which is also the still frame without motion. */
+.pan {
+  transform: translateY(-40%);
+}
+
+@media (hover: hover) {
+  .strip:hover {
+    flex-grow: 1.8;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .active .rain {
+    animation: rain 700ms linear infinite;
+  }
+
+  .pan {
+    animation: pan 14s ease-in-out infinite alternate paused;
+  }
+
+  .active .pan {
+    animation-play-state: running;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .figure,
+  .strip {
+    transform: none;
+    transition: none;
+  }
+}
+
+@keyframes rain {
+  to {
+    transform: translateY(240px);
+  }
+}
+
+@keyframes pan {
+  from { transform: translateY(-12%); }
+  to { transform: translateY(-42%); }
+}

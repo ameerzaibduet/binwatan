@@ -2,15 +2,16 @@
 
 import Hero from "@/components/Hero"
 import ProductCard from "@/components/ProductCard"
+import { categoryBanners, ColorBanner } from "@/components/PromoBanners"
 import { motion } from "framer-motion"
 import { Products } from "@/lib/products"
 import Image from "next/image"
 import { Minus } from "lucide-react"
 import Link from "next/link"
-import { useHiddenProducts } from "@/lib/use-hidden-products"
+import { useProductVisibility } from "@/lib/use-hidden-products"
 
 export default function HomePage() {
-  const hiddenIds = useHiddenProducts()
+  const { hiddenIds, ready } = useProductVisibility()
   const visibleProducts = Products.filter((p) => !hiddenIds.includes(p.id))
   const categoryOrder = ["Parachute", "Rexine", "Car Top Cover", "Rain Suites", "Japani Rexine", "Comando Covers",  "Shawls"]
   const productGroups = categoryOrder
@@ -123,8 +124,12 @@ export default function HomePage() {
           </div>
 
           <div className="space-y-14">
-            {productGroups.map((group) => (
+            {productGroups.map((group) => {
+              // Wait for the hidden list so a banner never flashes for a hidden category.
+              const CategoryBanner = ready ? categoryBanners[group.category] : undefined
+              return (
               <div key={group.category}>
+                {CategoryBanner && <div className="mb-14"><CategoryBanner /></div>}
                 <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-[0.2em] text-orange-500">
@@ -156,33 +161,18 @@ export default function HomePage() {
                   ))}
                 </motion.div>
               </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       </section>
 
-      {/* 4. Promotional Banner - Minimalist Boldness */}
-      <section className="py-32 px-6">
-        <div className="max-w-7xl mx-auto relative overflow-hidden bg-slate-900 min-h-[500px] flex items-center">
-          <img
-            src="/newarrival.png"
-            alt="Promotion"
-            className="absolute inset-0 w-full h-full object-cover opacity-50 transition-transform duration-[10s] hover:scale-110"
-          />
-          <div className="relative z-10 px-8 md:px-24 text-center md:text-left">
-            <h3 className="text-white text-5xl md:text-7xl font-serif mb-8 leading-[1.1]">The Winter <br/>Edition 2024</h3>
-            <p className="text-white/70 text-lg mb-10 max-w-md leading-relaxed">
-              Experience the fusion of artisanal craftsmanship and modern durability.
-            </p>
-           <Link href="/category/parachute">
-           
-           <button className="inline-block bg-orange-400 text-white px-10 py-5 text-xs font-bold uppercase tracking-[0.2em] hover:bg-white hover:text-black transition-all duration-300">
-              Explore New Arrivals
-            </button>
-           </Link> 
-          </div>
+      {/* 4. Promotional Banner */}
+      {ready && visibleProducts.some((p) => p.category === "Parachute") && (
+        <div className="mx-auto max-w-7xl px-6 py-16">
+          <ColorBanner />
         </div>
-      </section>
+      )}
 
       {/* 5. Benefits Section - Clean & Balanced */}
       <section className="max-w-5xl mx-auto pt-10 pb-20 px-6">
