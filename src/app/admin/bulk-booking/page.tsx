@@ -21,6 +21,8 @@ type BookingRow = {
   state: "new" | "ready" | "invalid" | "duplicate-file" | "duplicate-db" | "booked" | "failed" | "needs-review" | "booking"
   message: string
   trackingNumber?: string
+  whatsapp?: "sending" | "sent" | "failed"
+  whatsappError?: string
 }
 
 type EditableField = "orderRefNumber" | "customerName" | "customerPhone" | "deliveryAddress" | "cityName" | "invoicePayment" | "items" | "weight" | "orderDetail" | "account"
@@ -95,6 +97,31 @@ function makeCsv(rows: BookingRow[]) {
   return [headers.join(","), ...rows.map((row) => [row.orderRefNumber, row.customerName, row.customerPhone, row.deliveryAddress, row.cityName, row.invoicePayment, row.items, row.weight, row.orderDetail, row.account].map(quote).join(","))].join("\n")
 }
 
+// Sends the same tracking template that website orders get. The parcel is already
+// booked by now, so a failure here is reported on the row and never undoes the booking.
+async function sendTrackingMessage(row: BookingRow): Promise<BookingRow> {
+  try {
+    const response = await fetch("/api/whatsapp/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        manualOrder: true,
+        orderId: row.orderRefNumber,
+        phone: row.customerPhone,
+        trackingNumber: row.trackingNumber,
+        courier: "PostEx",
+        trackingLink: "https://postex.pk/tracking",
+      }),
+    })
+    const result = await response.json()
+    if (response.ok && result.success) return { ...row, whatsapp: "sent", whatsappError: undefined }
+    const reason = typeof result.error === "string" ? result.error : result.error?.error?.message
+    return { ...row, whatsapp: "failed", whatsappError: reason || "WhatsApp did not accept the message" }
+  } catch {
+    return { ...row, whatsapp: "failed", whatsappError: "No answer came back, so it may have been sent" }
+  }
+}
+
 function statusClasses(state: BookingRow["state"]) {
   if (state === "booked") return "bg-emerald-100 text-emerald-800"
   if (state === "ready") return "bg-blue-100 text-blue-800"
@@ -115,7 +142,8 @@ export default function BulkBookingPage() {
   const [draft, setDraft] = useState<BookingRow | null>(null)
   const [saving, setSaving] = useState(false)
   const [progress, setProgress] = useState("")
-  const busy = checking || booking || saving
+  const [messaging, setMessaging] = useState(false)
+  const busy = checking || booking || saving || messaging
 
   // The selected account applies to every order that has not been sent yet.
   function selectAccount(next: string) {
@@ -260,17 +288,30 @@ export default function BulkBookingPage() {
     for (const target of targets) {
       setProgress(`Booking ${results.length + 1} of ${targets.length}…`)
       replaceRows([{ ...target, state: "booking", message: "Sending booking request to PostEx…" }])
-      const result = await bookOne(target)
+      let result = await bookOne(target)
+      if (result.state === "booked") {
+        replaceRows([{ ...result, whatsapp: "sending" }])
+        result = await sendTrackingMessage(result)
+      }
       results.push(result)
       replaceRows([result])
     }
     const completed = results.filter((row) => row.state === "booked").length
-    const summary = `Booking run finished: ${completed} booked, ${results.length - completed} need attention.`
-    if (completed === results.length) setNotice(summary)
-    else setError(`${summary} The reason is shown on each row; select Edit to correct it and book again.`)
+    const messaged = results.filter((row) => row.whatsapp === "sent").length
+    const unsent = completed - messaged
+    const summary = `Booking run finished: ${completed} booked, ${results.length - completed} need attention. WhatsApp tracking sent to ${messaged} customer(s)${unsent ? `, ${unsent} not sent. Use Send WhatsApp on those rows` : ""}.`
+    if (completed === results.length && !unsent) setNotice(summary)
+    else setError(completed === results.length ? summary : `${summary} The reason is shown on each row; select Edit to correct it and book again.`)
     setBooking(false)
     // A single order booked from the editor goes straight back to it if PostEx rejects it.
     if (results.length === 1 && !isLocked(results[0])) setDraft(results[0])
+  }
+
+  async function resendMessage(row: BookingRow) {
+    setMessaging(true)
+    replaceRows([{ ...row, whatsapp: "sending", whatsappError: undefined }])
+    replaceRows([await sendTrackingMessage(row)])
+    setMessaging(false)
   }
 
   // For orders with an unknown outcome: only release them for editing if they are not saved.
@@ -320,7 +361,7 @@ export default function BulkBookingPage() {
 
   function downloadResults() {
     const csv = makeCsv(rows)
-    const content = `${csv.split("\n")[0]},result,tracking_number,message\n${rows.map((row) => [row.orderRefNumber, row.customerName, row.customerPhone, row.deliveryAddress, row.cityName, row.invoicePayment, row.items, row.weight, row.orderDetail, row.account, row.state, row.trackingNumber, row.message].map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",")).join("\n")}`
+    const content = `${csv.split("\n")[0]},result,tracking_number,whatsapp,message\n${rows.map((row) => [row.orderRefNumber, row.customerName, row.customerPhone, row.deliveryAddress, row.cityName, row.invoicePayment, row.items, row.weight, row.orderDetail, row.account, row.state, row.trackingNumber, row.whatsapp, row.message].map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",")).join("\n")}`
     const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" })); const link = document.createElement("a"); link.href = url; link.download = "postex-booking-results.csv"; link.click(); URL.revokeObjectURL(url)
   }
 
@@ -330,7 +371,7 @@ export default function BulkBookingPage() {
     <div>
       <p className="text-sm font-semibold uppercase tracking-[0.18em] text-orange-500">PostEx operations</p>
       <h1 className="mt-1 text-3xl font-bold text-slate-900">Bulk manual booking</h1>
-      <p className="mt-2 max-w-3xl text-sm text-slate-600">Upload new WhatsApp orders once, check cities and references, then book each parcel with PostEx. Each confirmed booking is saved to Manual Orders with its tracking number.</p>
+      <p className="mt-2 max-w-3xl text-sm text-slate-600">Upload new WhatsApp orders once, check cities and references, then book each parcel with PostEx. Each confirmed booking is saved to Manual Orders and the customer gets the WhatsApp tracking message.</p>
     </div>
 
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -361,7 +402,7 @@ export default function BulkBookingPage() {
 
     {rows.length > 0 && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4"><div><h2 className="font-bold text-slate-900">Booking review</h2><p className="mt-1 text-xs text-slate-500">{rows.length} CSV rows · {cities.length ? `${cities.length} supported delivery cities loaded` : "Run checks before booking"}</p></div><div className="flex gap-2 text-xs"><span className="rounded-full bg-blue-50 px-2.5 py-1 text-blue-800">Ready {counts.ready}</span><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-800">Booked {counts.booked}</span><span className="rounded-full bg-red-50 px-2.5 py-1 text-red-800">Needs attention {counts.invalid + counts.failed}</span></div></div>
-      <div className="overflow-x-auto"><table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">CSV row / reference</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">City</th><th className="px-4 py-3">COD</th><th className="px-4 py-3">Account</th><th className="px-4 py-3">Result</th><th className="px-4 py-3"><span className="sr-only">Actions</span></th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row) => <tr key={row.line} className={row.state === "failed" || row.state === "invalid" || row.state === "needs-review" ? "bg-red-50/50" : undefined}><td className="px-4 py-3"><div className="font-semibold">#{row.line} · {row.orderRefNumber || "No reference"}</div>{row.trackingNumber && <div className="mt-1 text-xs text-emerald-700">Tracking: {row.trackingNumber}</div>}</td><td className="px-4 py-3"><div>{row.customerName || "—"}</div><div className="text-xs text-slate-500">{row.customerPhone}</div><div className="max-w-56 truncate text-xs text-slate-500" title={row.deliveryAddress}>{row.deliveryAddress}</div></td><td className="px-4 py-3">{row.cityName || "—"}</td><td className="px-4 py-3">{Number.isFinite(Number(row.invoicePayment)) ? Number(row.invoicePayment).toLocaleString("en-PK") : row.invoicePayment}</td><td className="px-4 py-3">{row.account}</td><td className="px-4 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${statusClasses(row.state)}`}>{row.state === "duplicate-db" ? "Already exists" : row.state === "duplicate-file" ? "Duplicate in CSV" : row.state === "needs-review" ? "Needs review" : row.state === "booking" ? <span className="inline-flex items-center gap-1"><LoaderCircle size={12} className="animate-spin" /> Booking</span> : row.state}</span><p className={`mt-1 max-w-md text-xs ${["failed", "invalid", "needs-review"].includes(row.state) ? "font-medium text-red-700" : "text-slate-500"}`}>{row.message}</p></td><td className="px-4 py-3 text-right">{!isLocked(row) && <button onClick={() => setDraft(row)} disabled={busy} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Pencil size={14} />Edit</button>}{row.state === "needs-review" && !row.trackingNumber && <button onClick={() => void checkStatus(row)} disabled={busy} className="whitespace-nowrap rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">Check status</button>}</td></tr>)}</tbody></table></div>
+      <div className="overflow-x-auto"><table className="w-full min-w-[1050px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">CSV row / reference</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">City</th><th className="px-4 py-3">COD</th><th className="px-4 py-3">Account</th><th className="px-4 py-3">Result</th><th className="px-4 py-3"><span className="sr-only">Actions</span></th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row) => <tr key={row.line} className={row.state === "failed" || row.state === "invalid" || row.state === "needs-review" ? "bg-red-50/50" : undefined}><td className="px-4 py-3"><div className="font-semibold">#{row.line} · {row.orderRefNumber || "No reference"}</div>{row.trackingNumber && <div className="mt-1 text-xs text-emerald-700">Tracking: {row.trackingNumber}</div>}</td><td className="px-4 py-3"><div>{row.customerName || "—"}</div><div className="text-xs text-slate-500">{row.customerPhone}</div><div className="max-w-56 truncate text-xs text-slate-500" title={row.deliveryAddress}>{row.deliveryAddress}</div></td><td className="px-4 py-3">{row.cityName || "—"}</td><td className="px-4 py-3">{Number.isFinite(Number(row.invoicePayment)) ? Number(row.invoicePayment).toLocaleString("en-PK") : row.invoicePayment}</td><td className="px-4 py-3">{row.account}</td><td className="px-4 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${statusClasses(row.state)}`}>{row.state === "duplicate-db" ? "Already exists" : row.state === "duplicate-file" ? "Duplicate in CSV" : row.state === "needs-review" ? "Needs review" : row.state === "booking" ? <span className="inline-flex items-center gap-1"><LoaderCircle size={12} className="animate-spin" /> Booking</span> : row.state}</span><p className={`mt-1 max-w-md text-xs ${["failed", "invalid", "needs-review"].includes(row.state) ? "font-medium text-red-700" : "text-slate-500"}`}>{row.message}</p>{row.whatsapp && <p className={`mt-1 max-w-md text-xs font-medium ${row.whatsapp === "failed" ? "text-red-700" : row.whatsapp === "sent" ? "text-emerald-700" : "text-slate-500"}`}>{row.whatsapp === "sending" ? "Sending WhatsApp…" : row.whatsapp === "sent" ? "WhatsApp tracking sent" : `WhatsApp not sent: ${row.whatsappError}`}</p>}</td><td className="px-4 py-3 text-right">{!isLocked(row) && <button onClick={() => setDraft(row)} disabled={busy} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Pencil size={14} />Edit</button>}{row.state === "booked" && row.whatsapp !== "sent" && row.whatsapp !== "sending" && <button onClick={() => void resendMessage(row)} disabled={busy} className="whitespace-nowrap rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-emerald-700 disabled:opacity-50">Send WhatsApp</button>}{row.state === "needs-review" && !row.trackingNumber && <button onClick={() => void checkStatus(row)} disabled={busy} className="whitespace-nowrap rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">Check status</button>}</td></tr>)}</tbody></table></div>
     </section>}
 
     <Dialog open={!!draft} onOpenChange={(open) => { if (!open && !saving) setDraft(null) }}>
