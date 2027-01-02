@@ -120,6 +120,8 @@ export async function POST(request: Request) {
       trackingNumber,
       courier,
       trackingLink,
+      // Courier orders booked by hand or from a CSV live in manual_orders.
+      manualOrder,
     } = body
 
     // --------------------------------------------------------
@@ -185,9 +187,14 @@ export async function POST(request: Request) {
       ""
     )
 
-    if (recipient.startsWith("0")) {
+    if (recipient.startsWith("0092")) {
+      recipient = recipient.substring(2)
+    } else if (recipient.startsWith("0")) {
       recipient =
         "92" + recipient.substring(1)
+    } else if (/^3\d{9}$/.test(recipient)) {
+      // Spreadsheets drop the leading zero: 3001234567
+      recipient = "92" + recipient
     }
 
     if (!recipient.startsWith("92")) {
@@ -208,13 +215,18 @@ export async function POST(request: Request) {
     const {
       data: existingOrder,
       error: orderLookupError,
-    } = await supabaseAdmin
-      .from("orders")
-      .select(
-        "id, name, phone, total, order_status"
-      )
-      .eq("id", orderId)
-      .maybeSingle()
+    } = manualOrder
+      ? await supabaseAdmin
+          .from("manual_orders")
+          .select("id")
+          .eq("tracking_number", trackingNumber)
+          .limit(1)
+          .maybeSingle()
+      : await supabaseAdmin
+          .from("orders")
+          .select("id")
+          .eq("id", orderId)
+          .maybeSingle()
 
     if (orderLookupError) {
       console.error(
@@ -461,6 +473,15 @@ export async function POST(request: Request) {
       "🆔 WhatsApp Message ID:",
       whatsappMessageId
     )
+
+    // Only website orders store the message ID (used for button replies).
+    if (manualOrder) {
+      return NextResponse.json({
+        success: true,
+        orderId,
+        whatsappMessageId,
+      })
+    }
 
     // --------------------------------------------------------
     // SAVE DISPATCH MESSAGE ID TO SUPABASE
