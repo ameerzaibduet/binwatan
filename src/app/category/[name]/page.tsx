@@ -24,7 +24,7 @@ const categoryDetails: Record<string, { description: string }> = {
   },
   "rain suites": {
     description:
-      "Waterproof rain suits in multiple colors and sizes — stay dry on the road with Small, Medium, and Large options.",
+      "Waterproof rain suits in multiple colors and sizes — stay dry on the road with sizes from S to XXL.",
   },
 }
 

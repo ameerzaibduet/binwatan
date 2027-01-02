@@ -105,7 +105,7 @@ function RainBanner({ page }: BannerProps) {
       active={active}
       seen={seen}
       title={<>Dress for <br />the rain.</>}
-      text="Waterproof rain suits in small, medium and large."
+      text="Waterproof rain suits in sizes S to XXL."
       href="/category/Rain%20Suites"
       cta="Shop rain suits"
       className="bg-[#F97316] text-[#101113]"

@@ -6,10 +6,16 @@ import Image from "next/image"
 import Link from "next/link"
 import { Products } from "@/lib/products"
 import { isCarTopCoverProduct } from "@/lib/car-top-cover"
-import { isRainSuitProduct, RAIN_SUIT_SIZES } from "@/lib/rain-suit"
+import {
+  isRainSuitProduct,
+  RAIN_SUIT_SIZES,
+  RAIN_SUIT_SIZE_LABELS,
+  type RainSuitSize,
+} from "@/lib/rain-suit"
 import { formatPrice } from "@/lib/format-price"
 import ProductCategoryRow from "@/components/ProductCategoryRow"
 import ProductColorPicker from "@/components/ProductColorPicker"
+import RainSuitSizeGuide from "@/components/RainSuitSizeGuide"
 import { groupRelatedProductsByCategory } from "@/lib/group-products-by-category"
 import { Button } from "@/components/ui/button"
 import { useCart } from "@/lib/use-cart"
@@ -61,7 +67,7 @@ export default function ProductDetailPage({ params }: Props) {
     product?.colors?.find((c) => c.default)?.name || product?.colors?.[0]?.name || "black"
   )
   const [selectedCC, setSelectedCC] = useState("70cc")
-  const [selectedSize, setSelectedSize] = useState<string>(RAIN_SUIT_SIZES[1])
+  const [selectedSize, setSelectedSize] = useState<RainSuitSize>("Medium")
 
   useEffect(() => {
     if (product) {
@@ -199,21 +205,26 @@ export default function ProductDetailPage({ params }: Props) {
 
             {isRainSuit && !isShawl && (
               <div className="mt-5">
-                <p className="text-sm font-semibold text-slate-900">Size</p>
-                <div className="mt-2 flex flex-wrap gap-2">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-semibold text-slate-900">Size: {selectedSize}</p>
+                  <RainSuitSizeGuide selectedSize={selectedSize} onSelect={setSelectedSize} />
+                </div>
+                <div className="mt-1 flex flex-wrap gap-2">
                   {RAIN_SUIT_SIZES.map((size) => (
                     <button
                       key={size}
                       type="button"
+                      aria-label={size}
+                      aria-pressed={selectedSize === size}
                       onClick={() => setSelectedSize(size)}
                       className={clsx(
-                        "rounded-full border px-4 py-2 text-sm font-medium transition-all",
+                        "h-11 min-w-13 rounded-full border px-4 text-sm font-medium transition-all",
                         selectedSize === size
                           ? "border-slate-900 bg-slate-900 text-white"
                           : "border-slate-200 bg-white text-slate-700 hover:border-orange-300"
                       )}
                     >
-                      {size}
+                      {RAIN_SUIT_SIZE_LABELS[size]}
                     </button>
                   ))}
                 </div>

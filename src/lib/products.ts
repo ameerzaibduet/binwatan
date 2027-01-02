@@ -614,9 +614,9 @@ Open parcel allowed
     description: `Free delivery
 Open parcel allowed
 100% waterproof
-Available in Small, Medium, Large & Extra Large`,
+Available in S, M, L, XL & XXL`,
     quantity: 1,
-    sizes: ["Small", "Medium", "Large", "Extra Large"],
+    sizes: ["Small", "Medium", "Large", "XL", "XXL"],
     colors: [
       { name: "black", image: "/images/rain-suite-black2.png", default: true },
       { name: "blue", image: "/images/rain-suite-blue2.png" },
@@ -635,9 +635,9 @@ Available in Small, Medium, Large & Extra Large`,
     description: `Free delivery
 Open parcel allowed
 100% waterproof
-Available in Small, Medium, Large & Extra Large`,
+Available in S, M, L, XL & XXL`,
     quantity: 1,
-    sizes: ["Small", "Medium", "Large", "Extra Large"],
+    sizes: ["Small", "Medium", "Large", "XL", "XXL"],
     colors: [
       { name: "blue", image: "/images/rain-suite-blue2.png", default: true },
       { name: "black", image: "/images/rain-suite-black2.png" },
@@ -656,9 +656,9 @@ Available in Small, Medium, Large & Extra Large`,
     description: `Free delivery
 Open parcel allowed
 100% waterproof
-Available in Small, Medium, Large & Extra Large`,
+Available in S, M, L, XL & XXL`,
     quantity: 1,
-    sizes: ["Small", "Medium", "Large", "Extra Large"],
+    sizes: ["Small", "Medium", "Large", "XL", "XXL"],
     colors: [
       { name: "mahroon", image: "/images/rain-suite-mahroon.png", default: true },
       { name: "black", image: "/images/rain-suite-black2.png" },
@@ -679,9 +679,9 @@ Available in Small, Medium, Large & Extra Large`,
     description: `Free delivery
 Open parcel allowed
 100% waterproof
-Available in Small, Medium, Large & Extra Large`,
+Available in S, M, L, XL & XXL`,
     quantity: 1,
-    sizes: ["Small", "Medium", "Large", "Extra Large"],
+    sizes: ["Small", "Medium", "Large", "XL", "XXL"],
     colors: [
       { name: "green", image: "/images/rain-suite-green.png", default: true },
       { name: "black", image: "/images/rain-suite-black2.png" },
@@ -706,9 +706,9 @@ Available in Small, Medium, Large & Extra Large`,
     description: `Free delivery
 Open parcel allowed
 100% waterproof
-Available in Small, Medium, Large & Extra Large`,
+Available in S, M, L, XL & XXL`,
     quantity: 1,
-    sizes: ["Small", "Medium", "Large", "Extra Large"],
+    sizes: ["Small", "Medium", "Large", "XL", "XXL"],
     colors: [
       { name: "skyblue", image: "/images/rain-suite-skyblue.png", default: true },
       { name: "black", image: "/images/rain-suite-black2.png" },
